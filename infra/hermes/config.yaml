@@ -1,0 +1,15 @@
+mcp_servers:
+  mpa_control_plane:
+    url: "http://mcp-bridge:8092/mcp"
+    headers:
+      Authorization: "Bearer ${MPA_HERMES_MCP_TOKEN}"
+    connect_timeout: 15
+    timeout: 30
+  intiligence_research:
+    url: "http://intiligence-mcp:8000/mcp"
+    connect_timeout: 20
+    timeout: 120
+  playwright_browser:
+    url: "http://playwright-mcp:8931/mcp"
+    connect_timeout: 20
+    timeout: 120

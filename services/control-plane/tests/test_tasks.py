@@ -1,0 +1,145 @@
+from types import SimpleNamespace
+
+import pytest
+from httpx import ASGITransport, AsyncClient
+from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from mpa_control_plane import auth, tasks
+from mpa_control_plane.database import get_db_session
+from mpa_control_plane.main import app
+from mpa_control_plane.models import Base
+
+
+@pytest.mark.asyncio
+async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def override_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_db
+    monkeypatch.setattr(
+        auth,
+        "get_settings",
+        lambda: SimpleNamespace(api_token=SecretStr("test-service-token")),
+    )
+    workflow_calls: list[tuple[dict, str]] = []
+
+    async def fake_start_workflow(payload: dict, workflow_id: str) -> None:
+        workflow_calls.append((payload, workflow_id))
+
+    monkeypatch.setattr(tasks, "start_task_workflow", fake_start_workflow)
+    headers = {"Authorization": "Bearer test-service-token"}
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            project_response = await client.post(
+                "/v1/projects",
+                headers=headers,
+                json={
+                    "slug": "sample-project",
+                    "name": "Sample Project",
+                    "repository_url": "https://github.com/example/sample-project.git",
+                    "default_branch": "main",
+                },
+            )
+            assert project_response.status_code == 201
+
+            second_project = await client.post(
+                "/v1/projects",
+                headers=headers,
+                json={
+                    "slug": "another-project",
+                    "name": "Another Project",
+                    "repository_url": "https://github.com/example/another-project.git",
+                    "default_branch": "main",
+                },
+            )
+            assert second_project.status_code == 201
+
+            saved_memory = await client.post(
+                "/v1/projects/sample-project/memory",
+                headers=headers,
+                json={
+                    "memory_type": "decision",
+                    "title": "Use isolated worktrees",
+                    "content": "Every coding task must use a separate OpenHands worktree.",
+                    "tags": ["architecture", "isolation"],
+                    "source": "owner",
+                    "confidence": 1.0,
+                },
+            )
+            assert saved_memory.status_code == 201
+            assert saved_memory.json()["memory_type"] == "decision"
+
+            found_memory = await client.get(
+                "/v1/projects/sample-project/memory",
+                headers=headers,
+                params={"query": "worktrees"},
+            )
+            assert found_memory.status_code == 200
+            assert len(found_memory.json()) == 1
+
+            isolated_memory = await client.get(
+                "/v1/projects/another-project/memory",
+                headers=headers,
+            )
+            assert isolated_memory.status_code == 200
+            assert isolated_memory.json() == []
+
+            task_headers = {**headers, "Idempotency-Key": "task-request-0001"}
+            task_body = {
+                "project_slug": "sample-project",
+                "prompt": "Add a small health endpoint and tests.",
+                "task_type": "coding",
+            }
+            created = await client.post("/v1/tasks", headers=task_headers, json=task_body)
+            assert created.status_code == 202
+            first = created.json()
+            assert first["status"] == "queued"
+            assert len(workflow_calls) == 1
+            assert workflow_calls[0][0]["project_slug"] == "sample-project"
+
+            repeated = await client.post("/v1/tasks", headers=task_headers, json=task_body)
+            assert repeated.status_code == 202
+            assert repeated.json()["id"] == first["id"]
+            assert len(workflow_calls) == 1
+
+            conflict = await client.post(
+                "/v1/tasks",
+                headers=task_headers,
+                json={**task_body, "prompt": "A different request using the same key."},
+            )
+            assert conflict.status_code == 409
+
+            event = await client.post(
+                "/internal/tasks/" + first["id"] + "/events",
+                headers=headers,
+                json={
+                    "event_type": "task.completed",
+                    "payload": {"summary": "Tests passed", "branch": "mpa/task-1"},
+                },
+            )
+            assert event.status_code == 202
+            assert event.json()["status"] == "completed"
+
+            current = await client.get("/v1/tasks/" + first["id"], headers=headers)
+            assert current.status_code == 200
+            assert current.json()["status"] == "completed"
+            assert current.json()["result"]["summary"] == "Tests passed"
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        await engine.dispose()
