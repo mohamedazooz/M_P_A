@@ -18,3 +18,8 @@ A chat request or in-memory agent loop is not sufficient recovery state for work
 - The Task Worker is stateless apart from shared workspaces/artifacts and Temporal history.
 - The 2 vCPU / 4 GB production profile uses an external Temporal endpoint; the local Temporal server is for workstation development.
 - Temporal Cloud API-key authentication is supported but still needs a live-namespace test.
+
+
+> Superseded for the M_P_A local deployment by ADR 0003: DBOS durable workflows. This ADR is retained as historical decision context.
+
+> Historical note: this proposal was superseded before production adoption by [ADR 0003](0003-dbos-durable-workflows.md). The active implementation uses DBOS with PostgreSQL; Temporal is not a runtime dependency.

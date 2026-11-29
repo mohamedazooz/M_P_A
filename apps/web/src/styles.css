@@ -148,3 +148,62 @@ audio { width: 100%; height: 30px; opacity: .65; }
   .event-row pre { grid-column: 1 / -1; }
   .task-actions code { display: none; }
 }
+
+
+/* M_P_A 2D architecture dashboard */
+.architecture-panel { padding: 20px; min-width: 0; }
+.architecture-head { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; }
+.architecture-head h2 { margin:0 0 6px; font-size:19px; letter-spacing:-.03em; }
+.architecture-head p.muted { margin:0; font-size:11px; }
+.map-legend { color:#9db0ce; font-size:10px; white-space:nowrap; display:flex; align-items:center; gap:7px; }
+.map-legend i,.integration-dot { width:7px;height:7px;border-radius:50%;background:#7d9eff;display:inline-block;box-shadow:0 0 12px #6e91ff80; }
+.architecture-canvas { width:100%; overflow:hidden; margin:14px 0 10px; border:1px solid #1e3048; border-radius:14px; background:radial-gradient(ellipse at 50% 35%,#142742 0%,#0a1423 68%); }
+.architecture-canvas svg { width:100%;height:auto;display:block;min-width:570px; }
+.map-route { stroke:url(#routeGradient);stroke-width:1.5;stroke-dasharray:5 7;fill:none;opacity:.7; }
+.map-node rect { fill:#14253b;stroke:#45628c;stroke-width:1.1; }
+.map-node circle { fill:#82a8ff; }
+.map-node.violet rect { stroke:#9677d9; }.map-node.violet circle { fill:#b49aff; }
+.map-node.cyan rect { stroke:#3c9cae; }.map-node.cyan circle { fill:#69d9e7; }
+.map-node.green rect { stroke:#398d73; }.map-node.green circle { fill:#62d9a8; }
+.map-node.amber rect { stroke:#a77b40; }.map-node.amber circle { fill:#f1bd70; }
+.node-title { fill:#e4edff;font-size:11px;font-weight:800;letter-spacing:1px; }
+.node-sub { fill:#8ea3c2;font-size:9px; }
+.integration-grid { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px; }
+.integration-grid > div { display:grid;grid-template-columns:10px 1fr;column-gap:8px;align-items:center;background:#0c1727;border:1px solid #1e2c42;border-radius:10px;padding:10px; }
+.integration-grid strong { color:#cbd9ef;font-size:10px; }
+.integration-grid small { grid-column:2;color:#7f92ad;font-size:9px;line-height:1.4;margin-top:3px; }
+.integration-dot.configured { background:#e2b66d;box-shadow:0 0 10px #e2b66d70; }
+.map-footnote { color:#788ba7;font-size:9px;margin:12px 0 0;line-height:1.5; }
+@media(max-width:720px) { .integration-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.architecture-head{flex-direction:column;}.architecture-canvas{overflow-x:auto;} }
+
+/* Interactive agent topology inspector */
+.architecture-canvas svg { min-width: 820px; }
+.map-node { cursor: pointer; outline: none; }
+.map-node rect { transition: stroke .18s ease, fill .18s ease, filter .18s ease; }
+.map-node:hover rect, .map-node:focus rect, .map-node.selected rect {
+  fill: #1a3150;
+  stroke: #a9c5ff;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 8px rgba(111,155,250,.28));
+}
+.node-inspector {
+  border: 1px solid #2c4261;
+  border-radius: 12px;
+  background: linear-gradient(120deg, #13233a, #0c1727);
+  padding: 13px 15px;
+  margin: 10px 0 12px;
+}
+.node-inspector-heading { display:flex; align-items:center; gap:9px; flex-wrap:wrap; }
+.node-inspector-heading strong { color:#e2ecff; font-size:11px; letter-spacing:.06em; }
+.node-inspector-heading small { color:#91a5c4; font-size:10px; margin-left:auto; }
+.node-inspector p { color:#aabbd4; font-size:11px; line-height:1.6; margin:8px 0 0; }
+.integration-dot.optional { background:#8394ad; box-shadow:none; }
+.integration-dot.tone-blue { background:#83a9ff; }
+.integration-dot.tone-violet { background:#b49aff; }
+.integration-dot.tone-cyan { background:#69d9e7; }
+.integration-dot.tone-green { background:#62d9a8; }
+.integration-dot.tone-amber { background:#f1bd70; }
+@media(max-width:720px) {
+  .architecture-canvas svg { min-width:820px; }
+  .node-inspector-heading small { margin-left:0; width:100%; }
+}

@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY services/hermes-mcp-bridge/pyproject.toml ./
 COPY services/hermes-mcp-bridge/src ./src
-RUN pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir --retries 10 --timeout 60 --index-url https://pypi.org/simple .
 
 EXPOSE 8092
 CMD ["uvicorn", "mpa_hermes_mcp_bridge.server:app", "--host", "0.0.0.0", "--port", "8092"]

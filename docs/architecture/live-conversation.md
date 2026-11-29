@@ -26,10 +26,10 @@ The selected project slug may be passed into the Realtime session. Otherwise the
 
 1. The Control Plane creates a task row and a `task.created` event in PostgreSQL.
 2. An idempotent workflow request is sent to the Task Worker dispatcher.
-3. Temporal records the workflow and schedules the coding activity.
+3. DBOS records the workflow and schedules the coding activity.
 4. The worker checks out a registered public GitHub repository under the shared projects root.
 5. OpenHands Agent Server creates a Docker-isolated conversation and a separate Git worktree at the selected base commit.
-6. The worker heartbeats to Temporal, polls OpenHands execution status, and records task progress events.
+6. The worker heartbeats to DBOS, polls OpenHands execution status, and records task progress events.
 7. On completion, it saves a result artifact and persists the final task result in PostgreSQL.
 8. The UI streams task events with Server-Sent Events; Hermes can query recent events through MCP.
 
@@ -37,7 +37,7 @@ The coding worker runs one task at a time by default on the 2 vCPU / 4 GB target
 
 ## Approval and cancellation
 
-- User cancellation is routed through the Control Plane to Temporal; a running OpenHands conversation receives an interrupt request.
+- User cancellation is routed through the Control Plane to DBOS; a running OpenHands conversation receives an interrupt request.
 - OpenHands confirmation states are reported as `task.awaiting_approval` and are not treated as successful completion.
 - The interactive approval/resume bridge is not implemented yet. Until it is, an unexpected confirmation state stops the coding activity with an explicit failure rather than silently proceeding.
 - GitHub write/PR and merge permissions remain separate future capabilities.

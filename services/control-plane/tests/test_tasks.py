@@ -35,10 +35,10 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
     )
     workflow_calls: list[tuple[dict, str]] = []
 
-    async def fake_start_workflow(payload: dict, workflow_id: str) -> None:
+    async def fake_start_job(payload: dict, workflow_id: str) -> None:
         workflow_calls.append((payload, workflow_id))
 
-    monkeypatch.setattr(tasks, "start_task_workflow", fake_start_workflow)
+    monkeypatch.setattr(tasks, "start_task_job", fake_start_job)
     headers = {"Authorization": "Bearer test-service-token"}
 
     try:
