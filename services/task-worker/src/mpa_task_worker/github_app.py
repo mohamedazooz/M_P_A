@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 from typing import Any
 
@@ -83,15 +84,8 @@ def validate_change(change: GitHubChange) -> None:
         or any(part.lower() in _BLOCKED_PATH_PARTS for part in parts)
         or blocked_env_file
         or filename in {
-            ".npmrc",
-            ".pypirc",
-            ".netrc",
-            ".dockerconfigjson",
-            "id_rsa",
-            "id_ed25519",
-            "credentials",
-            "authorized_keys",
-            "known_hosts",
+            ".npmrc", ".pypirc", ".netrc", ".dockerconfigjson",
+            "id_rsa", "id_ed25519", "credentials", "authorized_keys", "known_hosts",
         }
         or parts[-1].lower().endswith(
             (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore")
@@ -116,10 +110,15 @@ class GitHubAppClient:
         self.app_id = settings.github_app_id.strip()
         self.installation_id = settings.github_app_installation_id.strip()
         self.private_key = settings.github_app_private_key.get_secret_value()
+        if settings.github_app_private_key_path:
+            key_path = settings.github_app_private_key_path
+            if not key_path.is_file():
+                raise RuntimeError("Configured GitHub App private-key file does not exist.")
+            self.private_key = key_path.read_text(encoding="utf-8")
         if not (self.app_id and self.installation_id and self.private_key):
             raise RuntimeError(
                 "GitHub App is not configured; set GITHUB_APP_ID, "
-                "GITHUB_APP_INSTALLATION_ID, and GITHUB_APP_PRIVATE_KEY."
+                "GITHUB_APP_INSTALLATION_ID, and a private-key value or path."
             )
         self.private_key = self.private_key.replace("\\n", "\n")
 
@@ -148,13 +147,10 @@ class GitHubAppClient:
                 raise RuntimeError("GitHub did not return an installation token.")
             return token
 
-    async def request(
-        self, method: str, path: str, token: str, **kwargs: Any
-    ) -> Any:
+    async def request(self, method: str, path: str, token: str, **kwargs: Any) -> Any:
         async with httpx.AsyncClient(timeout=45.0) as client:
             response = await client.request(
-                method,
-                _GITHUB_API + path,
+                method, _GITHUB_API + path,
                 headers={
                     "Accept": "application/vnd.github+json",
                     "Authorization": f"Bearer {token}",
@@ -171,51 +167,34 @@ class GitHubAppClient:
             return result
 
     async def create_pull_request(
-        self,
-        *,
-        repository_url: str,
-        base_branch: str,
-        base_commit: str,
-        task_id: str,
-        title: str,
-        summary: str,
-        changes: list[GitHubChange],
+        self, *, repository_url: str, base_branch: str, base_commit: str,
+        task_id: str, title: str, summary: str, changes: list[GitHubChange],
     ) -> dict[str, Any]:
         owner, repo = repository_parts(repository_url)
         if not changes:
             return {"status": "no_changes"}
         for change in changes:
             validate_change(change)
-
         token = await self.installation_token(repo)
         repo_path = f"/repos/{owner}/{repo}"
         base_ref = await self.request(
-            "GET",
-            repo_path + "/git/ref/heads/" + quote(base_branch, safe="/"),
-            token,
+            "GET", repo_path + "/git/ref/heads/" + quote(base_branch, safe="/"), token
         )
         default_branch_sha = str(base_ref.get("object", {}).get("sha") or "")
         task_base_sha = base_commit or default_branch_sha
         if not re.fullmatch(r"[0-9a-f]{40}", task_base_sha):
             raise RuntimeError("GitHub did not return a valid task base commit SHA.")
-
         branch = "mpa/agent-" + re.sub(r"[^a-f0-9]", "", task_id.lower())[:16]
         existing = await self.request(
-            "GET",
-            repo_path + "/pulls",
-            token,
+            "GET", repo_path + "/pulls", token,
             params={"state": "open", "head": f"{owner}:{branch}"},
         )
         if isinstance(existing, list) and existing:
             first = existing[0]
             return {
-                "status": "created",
-                "number": first.get("number"),
-                "url": first.get("html_url"),
-                "branch": branch,
-                "reused": True,
+                "status": "created", "number": first.get("number"),
+                "url": first.get("html_url"), "branch": branch, "reused": True,
             }
-
         branch_exists = False
         try:
             branch_ref = await self.request(
@@ -229,103 +208,63 @@ class GitHubAppClient:
             if exc.response.status_code != 404:
                 raise
             parent_sha = task_base_sha
-
-        base_commit_data = await self.request(
-            "GET", repo_path + "/git/commits/" + parent_sha, token
-        )
+        base_commit_data = await self.request("GET", repo_path + "/git/commits/" + parent_sha, token)
         base_tree_sha = str(base_commit_data.get("tree", {}).get("sha") or "")
         if not re.fullmatch(r"[0-9a-f]{40}", base_tree_sha):
             raise RuntimeError("GitHub did not return a valid task base tree SHA.")
-
         tree_entries: list[dict[str, Any]] = []
         for change in changes:
             path = change.path.replace("\\", "/").strip("/")
             if change.status == "DELETED":
-                tree_entries.append(
-                    {"path": path, "mode": "100644", "type": "blob", "sha": None}
-                )
+                tree_entries.append({"path": path, "mode": "100644", "type": "blob", "sha": None})
                 continue
             blob = await self.request(
-                "POST",
-                repo_path + "/git/blobs",
-                token,
+                "POST", repo_path + "/git/blobs", token,
                 json={"content": change.content or "", "encoding": "utf-8"},
             )
             blob_sha = blob.get("sha")
             if not isinstance(blob_sha, str):
                 raise RuntimeError(f"GitHub did not create a blob for {path}.")
-            tree_entries.append(
-                {"path": path, "mode": "100644", "type": "blob", "sha": blob_sha}
-            )
-
+            tree_entries.append({"path": path, "mode": "100644", "type": "blob", "sha": blob_sha})
         tree = await self.request(
-            "POST",
-            repo_path + "/git/trees",
-            token,
+            "POST", repo_path + "/git/trees", token,
             json={"base_tree": base_tree_sha, "tree": tree_entries},
         )
         tree_sha = tree.get("sha")
         if not isinstance(tree_sha, str):
             raise RuntimeError("GitHub did not create the task tree.")
         commit = await self.request(
-            "POST",
-            repo_path + "/git/commits",
-            token,
-            json={
-                "message": title[:120],
-                "tree": tree_sha,
-                "parents": [parent_sha],
-            },
+            "POST", repo_path + "/git/commits", token,
+            json={"message": title[:120], "tree": tree_sha, "parents": [parent_sha]},
         )
         commit_sha = commit.get("sha")
         if not isinstance(commit_sha, str):
             raise RuntimeError("GitHub did not create the task commit.")
-
         if branch_exists:
             await self.request(
-                "PATCH",
-                repo_path + "/git/refs/heads/" + quote(branch, safe="/"),
-                token,
+                "PATCH", repo_path + "/git/refs/heads/" + quote(branch, safe="/"), token,
                 json={"sha": commit_sha, "force": False},
             )
         else:
             await self.request(
-                "POST",
-                repo_path + "/git/refs",
-                token,
+                "POST", repo_path + "/git/refs", token,
                 json={"ref": "refs/heads/" + branch, "sha": commit_sha},
             )
         body = (
-            "## Automated implementation\n\n"
-            + summary[:12000]
+            "## Automated implementation\n\n" + summary[:12000]
             + "\n\n## M_P_A execution record\n"
-            + f"- Task: {task_id}\n"
-            + f"- Task base commit: {task_base_sha}\n"
-            + f"- Commit parent: {parent_sha}\n"
-            + f"- Worker branch: {branch}\n"
+            + f"- Task: {task_id}\n- Task base commit: {task_base_sha}\n"
+            + f"- Commit parent: {parent_sha}\n- Worker branch: {branch}\n"
             + f"- Changed files: {len(changes)}\n\n"
             + "This pull request was created by the M_P_A worker. "
             + "CI and human review are required. No merge was performed."
         )
         pull = await self.request(
-            "POST",
-            repo_path + "/pulls",
-            token,
-            json={
-                "title": title[:240],
-                "head": branch,
-                "base": base_branch,
-                "body": body,
-                "draft": False,
-            },
+            "POST", repo_path + "/pulls", token,
+            json={"title": title[:240], "head": branch, "base": base_branch, "body": body, "draft": False},
         )
         return {
-            "status": "created",
-            "number": pull.get("number"),
-            "url": pull.get("html_url"),
-            "branch": branch,
-            "commit_sha": commit_sha,
-            "base_sha": task_base_sha,
-            "commit_parent_sha": parent_sha,
-            "reused": False,
+            "status": "created", "number": pull.get("number"), "url": pull.get("html_url"),
+            "branch": branch, "commit_sha": commit_sha, "base_sha": task_base_sha,
+            "commit_parent_sha": parent_sha, "reused": False,
         }

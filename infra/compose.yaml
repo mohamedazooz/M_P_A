@@ -291,8 +291,10 @@ services:
       OPENHANDS_LLM_API_KEY: ${OPENROUTER_API_KEY:-${OPENHANDS_LLM_API_KEY:-}}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app-private-key.pem
     depends_on:
       postgres:
         condition: service_healthy
@@ -301,6 +303,7 @@ services:
     volumes:
       - ${MPA_PROJECTS_HOST_ROOT:?Set MPA_PROJECTS_HOST_ROOT in .env}:/workspace/projects
       - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts
+      - ${MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH:?Set MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH in .env}:/run/secrets/github-app-private-key.pem:ro
     expose:
       - "8091"
     healthcheck:

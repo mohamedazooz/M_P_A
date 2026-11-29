@@ -33,11 +33,15 @@ class Settings(BaseSettings):
         default="", validation_alias="OPENHANDS_LLM_BASE_URL"
     )
     github_app_id: str = Field(default="", validation_alias="GITHUB_APP_ID")
+    github_app_client_id: str = Field(default="", validation_alias="GITHUB_APP_CLIENT_ID")
     github_app_installation_id: str = Field(
         default="", validation_alias="GITHUB_APP_INSTALLATION_ID"
     )
     github_app_private_key: SecretStr = Field(
         default=SecretStr(""), validation_alias="GITHUB_APP_PRIVATE_KEY"
+    )
+    github_app_private_key_path: Path | None = Field(
+        default=None, validation_alias="GITHUB_APP_PRIVATE_KEY_PATH"
     )
     poll_interval_seconds: float = Field(default=2.0, ge=1.0, le=10.0)
 
