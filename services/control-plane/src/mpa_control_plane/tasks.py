@@ -1,0 +1,409 @@
+import asyncio
+import hashlib
+import json
+from collections.abc import AsyncIterator
+from typing import Annotated
+from uuid import UUID, uuid4
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from .auth import require_api_token, require_authenticated_read, require_authenticated_write
+from .database import SessionLocal, get_db_session
+from .models import Project, ProjectMemory, Task, TaskEvent
+from .schemas import ProjectCreate, ProjectMemoryCreate, ProjectMemoryView, ProjectView, TaskCreate, TaskEventCreate, TaskEventView, TaskView
+from .temporal_client import cancel_task_workflow, start_task_workflow
+
+router = APIRouter()
+
+
+def _task_view(task: Task, project: Project) -> TaskView:
+    return TaskView(
+        id=task.id,
+        project_slug=project.slug,
+        task_type=task.task_type,
+        prompt=task.prompt,
+        base_commit=task.base_commit,
+        status=task.status,
+        workflow_id=task.workflow_id,
+        result=task.result,
+        error=task.error,
+        created_at=task.created_at,
+        updated_at=task.updated_at,
+    )
+
+
+def _valid_idempotency_key(value: str) -> bool:
+    return (
+        1 <= len(value) <= 255
+        and all(0x21 <= ord(char) <= 0x7E for char in value)
+    )
+
+
+async def _dispatch_task(task: Task, project: Project, session: AsyncSession) -> None:
+    payload = {
+        "task_id": str(task.id),
+        "project_slug": project.slug,
+        "repository_url": project.repository_url,
+        "default_branch": project.default_branch,
+        "base_commit": task.base_commit,
+        "task_type": task.task_type,
+        "prompt": task.prompt,
+    }
+    try:
+        await start_task_workflow(payload, task.workflow_id)
+        task.status = "queued"
+        task.error = None
+        session.add(
+            TaskEvent(
+                task_id=task.id,
+                event_type="task.queued",
+                payload={"workflow_id": task.workflow_id},
+            )
+        )
+    except Exception:
+        task.status = "dispatch_failed"
+        task.error = {
+            "code": "temporal_unavailable",
+            "message": "The durable workflow service did not accept this task.",
+        }
+        session.add(
+            TaskEvent(
+                task_id=task.id,
+                event_type="task.dispatch_failed",
+                payload=task.error,
+            )
+        )
+    await session.commit()
+    await session.refresh(task)
+
+
+@router.post("/v1/projects", response_model=ProjectView, status_code=status.HTTP_201_CREATED)
+async def create_project(
+    payload: ProjectCreate,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> Project:
+    existing = await session.scalar(select(Project).where(Project.slug == payload.slug))
+    if existing:
+        raise HTTPException(status_code=409, detail="Project slug already exists")
+    project = Project(
+        slug=payload.slug,
+        name=payload.name,
+        repository_url=payload.repository_url,
+        default_branch=payload.default_branch,
+    )
+    session.add(project)
+    await session.commit()
+    await session.refresh(project)
+    return project
+
+
+@router.get("/v1/projects", response_model=list[ProjectView])
+async def list_projects(
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> list[Project]:
+    result = await session.scalars(select(Project).where(Project.enabled.is_(True)).order_by(Project.slug))
+    return list(result.all())
+
+
+@router.post(
+    "/v1/projects/{project_slug}/memory",
+    response_model=ProjectMemoryView,
+    status_code=status.HTTP_201_CREATED,
+)
+async def save_project_memory(
+    project_slug: str,
+    payload: ProjectMemoryCreate,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> ProjectMemory:
+    project = await session.scalar(
+        select(Project).where(Project.slug == project_slug, Project.enabled.is_(True))
+    )
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    memory = ProjectMemory(
+        project_id=project.id,
+        memory_type=payload.memory_type,
+        title=payload.title.strip(),
+        content=payload.content.strip(),
+        tags=payload.tags,
+        source=payload.source,
+        confidence=payload.confidence,
+    )
+    session.add(memory)
+    await session.commit()
+    await session.refresh(memory)
+    return memory
+
+
+@router.get(
+    "/v1/projects/{project_slug}/memory",
+    response_model=list[ProjectMemoryView],
+)
+async def get_project_memory(
+    project_slug: str,
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    query: Annotated[str | None, Query(max_length=200)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> list[ProjectMemory]:
+    project = await session.scalar(
+        select(Project).where(Project.slug == project_slug, Project.enabled.is_(True))
+    )
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+
+    statement = select(ProjectMemory).where(ProjectMemory.project_id == project.id)
+    if query and query.strip():
+        term = query.strip()
+        if session.get_bind().dialect.name == "postgresql":
+            search_document = (
+                func.coalesce(ProjectMemory.title, "")
+                + " "
+                + func.coalesce(ProjectMemory.content, "")
+            )
+            search_vector = func.to_tsvector("simple", search_document)
+            statement = statement.where(
+                search_vector.op("@@")(func.plainto_tsquery("simple", term))
+            )
+        else:
+            pattern = "%" + term + "%"
+            statement = statement.where(
+                or_(
+                    ProjectMemory.title.ilike(pattern),
+                    ProjectMemory.content.ilike(pattern),
+                )
+            )
+    result = await session.scalars(
+        statement.order_by(ProjectMemory.updated_at.desc()).limit(limit)
+    )
+    return list(result.all())
+
+
+@router.post("/v1/tasks", response_model=TaskView, status_code=status.HTTP_202_ACCEPTED)
+async def create_task(
+    payload: TaskCreate,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> TaskView:
+    if not _valid_idempotency_key(idempotency_key):
+        raise HTTPException(status_code=400, detail="Invalid Idempotency-Key")
+
+    request_hash = hashlib.sha256(payload.model_dump_json().encode("utf-8")).hexdigest()
+    existing = await session.scalar(
+        select(Task).where(Task.idempotency_key == idempotency_key)
+    )
+    if existing:
+        if existing.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key was already used for a different request",
+            )
+        project = await session.get(Project, existing.project_id)
+        if project is None:
+            raise HTTPException(status_code=409, detail="Task project no longer exists")
+        if existing.status in {"dispatch_failed", "dispatching"}:
+            await _dispatch_task(existing, project, session)
+        return _task_view(existing, project)
+
+    project = await session.scalar(
+        select(Project).where(
+            Project.slug == payload.project_slug,
+            Project.enabled.is_(True),
+        )
+    )
+    if project is None:
+        raise HTTPException(status_code=404, detail="Enabled project not found")
+
+    task_id = uuid4()
+    task = Task(
+        id=task_id,
+        project_id=project.id,
+        task_type=payload.task_type,
+        prompt=payload.prompt,
+        base_commit=payload.base_commit,
+        status="dispatching",
+        idempotency_key=idempotency_key,
+        request_hash=request_hash,
+        workflow_id="mpa-task-" + str(task_id),
+    )
+    session.add(task)
+    session.add(
+        TaskEvent(
+            task_id=task_id,
+            event_type="task.created",
+            payload={"project_slug": project.slug, "task_type": payload.task_type},
+        )
+    )
+    await session.commit()
+    await session.refresh(task)
+    await _dispatch_task(task, project, session)
+    return _task_view(task, project)
+
+
+@router.get("/v1/tasks", response_model=list[TaskView])
+async def list_tasks(
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    limit: Annotated[int, Query(ge=1, le=100)] = 30,
+) -> list[TaskView]:
+    rows = await session.execute(
+        select(Task, Project)
+        .join(Project, Task.project_id == Project.id)
+        .order_by(Task.created_at.desc())
+        .limit(limit)
+    )
+    return [_task_view(task, project) for task, project in rows.all()]
+
+
+@router.get("/v1/tasks/{task_id}", response_model=TaskView)
+async def get_task(
+    task_id: UUID,
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> TaskView:
+    row = await session.execute(
+        select(Task, Project)
+        .join(Project, Task.project_id == Project.id)
+        .where(Task.id == task_id)
+    )
+    found = row.first()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return _task_view(found[0], found[1])
+
+
+@router.get("/v1/tasks/{task_id}/events/recent", response_model=list[TaskEventView])
+async def list_recent_task_events(
+    task_id: UUID,
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+    after_id: Annotated[int, Query(ge=0)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[TaskEvent]:
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    events = await session.scalars(
+        select(TaskEvent)
+        .where(TaskEvent.task_id == task_id, TaskEvent.id > after_id)
+        .order_by(TaskEvent.id)
+        .limit(limit)
+    )
+    return list(events.all())
+
+
+@router.get("/v1/tasks/{task_id}/events")
+async def stream_task_events(
+    task_id: UUID,
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    after_id: Annotated[int, Query(ge=0)] = 0,
+) -> StreamingResponse:
+    async with SessionLocal() as session:
+        task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    async def event_stream() -> AsyncIterator[str]:
+        last_id = after_id
+        while True:
+            async with SessionLocal() as session:
+                task_row = await session.get(Task, task_id)
+                events = await session.scalars(
+                    select(TaskEvent)
+                    .where(TaskEvent.task_id == task_id, TaskEvent.id > last_id)
+                    .order_by(TaskEvent.id)
+                    .limit(100)
+                )
+                new_events = list(events.all())
+            for event in new_events:
+                data = json.dumps(event.payload, separators=(",", ":"), default=str)
+                yield f"id: {event.id}\nevent: {event.event_type}\ndata: {data}\n\n"
+                last_id = event.id
+            if task_row is None or (
+                task_row.status in {"completed", "failed", "cancelled", "dispatch_failed"}
+                and not new_events
+            ):
+                break
+            yield ": keep-alive\n\n"
+            await asyncio.sleep(1)
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/v1/tasks/{task_id}/cancel")
+async def cancel_task(
+    task_id: UUID,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, str]:
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.status in {"completed", "failed", "cancelled", "dispatch_failed"}:
+        raise HTTPException(status_code=409, detail="Task is already terminal")
+    try:
+        await cancel_task_workflow(task.workflow_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail="Temporal could not cancel the task") from exc
+    if task.status == "queued":
+        task.status = "cancelled"
+        event_type = "task.cancelled"
+        event_payload = {"message": "Workflow cancelled before the coding activity started."}
+    else:
+        task.status = "cancel_requested"
+        event_type = "task.cancel_requested"
+        event_payload = {}
+    session.add(
+        TaskEvent(task_id=task.id, event_type=event_type, payload=event_payload)
+    )
+    await session.commit()
+    return {"task_id": str(task.id), "status": task.status}
+
+
+@router.post("/internal/tasks/{task_id}/events", status_code=status.HTTP_202_ACCEPTED)
+async def append_internal_task_event(
+    task_id: UUID,
+    payload: TaskEventCreate,
+    _identity: Annotated[str, Depends(require_api_token)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict[str, str]:
+    task = await session.get(Task, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+
+    status_by_event = {
+        "task.started": "running",
+        "task.awaiting_approval": "awaiting_approval",
+        "task.completed": "completed",
+        "task.failed": "failed",
+        "task.cancelled": "cancelled",
+    }
+    next_status = status_by_event.get(payload.event_type)
+    if next_status:
+        task.status = next_status
+    if payload.event_type == "task.completed":
+        task.result = payload.payload
+        task.error = None
+    elif payload.event_type == "task.failed":
+        task.error = payload.payload
+
+    session.add(
+        TaskEvent(
+            task_id=task.id,
+            event_type=payload.event_type,
+            payload=payload.payload,
+        )
+    )
+    await session.commit()
+    return {"task_id": str(task.id), "status": task.status}

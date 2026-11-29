@@ -1,0 +1,344 @@
+# Local/dev orchestration. Run from WSL2 so shared bind-mount paths are visible to the Docker daemon.
+# Assistant stack: docker compose -f infra/compose.yaml --env-file .env --profile assistant up -d --build
+# Local Temporal dev server: add --profile temporal-dev. Production should use an external Temporal endpoint.
+services:
+  research-egress-proxy:
+    build:
+      context: ../../intiligence-mcp/deploy/egress-proxy
+    container_name: mpa-research-egress-proxy
+    profiles: ["assistant"]
+    restart: unless-stopped
+    read_only: true
+    user: "13:13"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /run/squid:uid=13,gid=13,mode=0755
+      - /var/log/squid:uid=13,gid=13,mode=0755
+      - /var/cache/squid:uid=13,gid=13,mode=0755
+      - /tmp:uid=13,gid=13,mode=1777
+    networks:
+      research_internal:
+        ipv4_address: 172.30.0.2
+      research_egress: {}
+    healthcheck:
+      test: ["CMD-SHELL", "squidclient -h 127.0.0.1 -p 3128 mgr:info >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    cpus: 0.15
+    mem_limit: 128m
+
+  intiligence-mcp:
+    build:
+      context: ../../intiligence-mcp
+      dockerfile: Dockerfile
+    container_name: mpa-intiligence-mcp
+    profiles: ["assistant"]
+    restart: unless-stopped
+    init: true
+    read_only: true
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 96
+    mem_limit: 384m
+    cpus: 0.30
+    tmpfs:
+      - /tmp:uid=10001,gid=10001,mode=1777
+    environment:
+      INTILIGENCE_EGRESS_PROXY_URL: http://research-egress-proxy:3128
+      INTILIGENCE_REQUIRE_EGRESS_PROXY: "true"
+      INTILIGENCE_ALLOW_PRIVATE_NETWORKS: "false"
+      INTILIGENCE_SOURCE_REGISTRY_PATH: /app/.data/sources.sqlite3
+      INTILIGENCE_REQUIRE_SHARED_RATE_LIMIT: "false"
+      INTILIGENCE_REQUIRE_SHARED_ROBOTS_CACHE: "false"
+      FASTMCP_HOST: 0.0.0.0
+      FASTMCP_PORT: "8000"
+    volumes:
+      - intiligence_data:/app/.data
+    entrypoint: ["python", "-c"]
+    command:
+      - "from intiligence_mcp.server import mcp; mcp.settings.host = '0.0.0.0'; mcp.settings.port = 8000; mcp.run(transport='streamable-http')"
+    depends_on:
+      research-egress-proxy:
+        condition: service_healthy
+    networks:
+      - research_internal
+    expose:
+      - "8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 8000), 2); s.close()"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  playwright-mcp:
+    image: mcr.microsoft.com/playwright/mcp:latest
+    container_name: mpa-playwright-mcp
+    profiles: ["assistant"]
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    pids_limit: 128
+    mem_limit: 512m
+    cpus: 0.25
+    tmpfs:
+      - /tmp:mode=1777
+      - /home/node/.cache:mode=0755
+    command:
+      - "--port"
+      - "8931"
+      - "--host"
+      - "0.0.0.0"
+      - "--proxy-server"
+      - "http://research-egress-proxy:3128"
+      - "--allowed-hosts"
+      - "playwright-mcp,mpa-playwright-mcp,localhost,127.0.0.1"
+      - "--isolated"
+    depends_on:
+      research-egress-proxy:
+        condition: service_healthy
+    networks:
+      - research_internal
+    expose:
+      - "8931"
+    healthcheck:
+      test: ["CMD", "node", "-e", "const s=require('net').connect(8931,'127.0.0.1',()=>{s.end();process.exit(0)});s.on('error',()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: mpa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mpa
+      POSTGRES_USER: mpa
+      POSTGRES_PASSWORD: ${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - mpa_postgres_data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mpa -d mpa"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    cpus: 0.25
+    mem_limit: 512m
+
+  control-plane:
+    build:
+      context: ..
+      dockerfile: services/control-plane/Dockerfile
+    container_name: mpa-control-plane
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
+      MPA_SESSION_SECRET: ${MPA_SESSION_SECRET:?Set MPA_SESSION_SECRET in .env}
+      MPA_OWNER_PASSWORD_HASH: ${MPA_OWNER_PASSWORD_HASH:-}
+      MPA_ENVIRONMENT: ${MPA_ENVIRONMENT:-development}
+      MPA_DATABASE_URL: ${MPA_DATABASE_URL_DOCKER:-postgresql+asyncpg://mpa:change-me-locally@postgres:5432/mpa}
+      MPA_TASK_DISPATCHER_URL: "http://task-worker:8091"
+      MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
+      HERMES_API_SERVER_URL: "http://hermes:8642"
+      HERMES_API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      task-worker:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 0.15
+    mem_limit: 256m
+
+  mcp-bridge:
+    build:
+      context: ..
+      dockerfile: services/hermes-mcp-bridge/Dockerfile
+    container_name: mpa-hermes-mcp-bridge
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
+      MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
+      MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    expose:
+      - "8092"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 0.10
+    mem_limit: 128m
+
+  hermes:
+    image: nousresearch/hermes-agent:latest
+    container_name: mpa-hermes
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      HOME: "/opt/data"
+      HERMES_HOME: "/opt/data/.hermes"
+      API_SERVER_ENABLED: "true"
+      API_SERVER_HOST: "0.0.0.0"
+      API_SERVER_PORT: "8642"
+      API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
+      MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      GATEWAY_ALLOW_ALL_USERS: "false"
+    volumes:
+      - hermes_data:/opt/data
+      - ./hermes/config.yaml:/opt/data/.hermes/config.yaml:ro
+    depends_on:
+      mcp-bridge:
+        condition: service_healthy
+      intiligence-mcp:
+        condition: service_healthy
+      playwright-mcp:
+        condition: service_healthy
+    expose:
+      - "8642"
+    command: ["gateway", "run"]
+    networks:
+      - default
+      - research_internal
+    cpus: 0.40
+    mem_limit: 768m
+
+  openhands:
+    build:
+      context: ../../openhands-sdk
+      dockerfile_inline: |
+        FROM ghcr.io/astral-sh/uv:latest AS uv
+        FROM python:3.12-slim
+        COPY --from=uv /uv /uvx /bin/
+        WORKDIR /opt/openhands
+        COPY . .
+        RUN uv sync --frozen --package openhands-agent-server --no-dev
+        ENV HOME=/opt/openhands
+        EXPOSE 8000
+        CMD ["uv", "run", "--frozen", "--package", "openhands-agent-server", "agent-server", "--host", "0.0.0.0", "--port", "8000"]
+    container_name: mpa-openhands-server
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      SESSION_API_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
+      OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:?Set OPENHANDS_SECRET_KEY in .env}
+      OH_CONVERSATION_RUNTIME: "docker"
+      OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-1g}
+      OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
+      OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
+      OH_ENABLE_BROWSER: "false"
+      OH_CONVERSATION_IDLE_TTL_SECONDS: "300"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - openhands_data:/opt/openhands/workspace
+      - ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}:${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
+    expose:
+      - "8000"
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.15
+    mem_limit: 256m
+
+  task-worker:
+    build:
+      context: ..
+      dockerfile: services/task-worker/Dockerfile
+    container_name: mpa-task-worker
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
+      MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
+      MPA_TEMPORAL_ADDRESS: ${MPA_TEMPORAL_ADDRESS:-temporal:7233}
+      MPA_TEMPORAL_NAMESPACE: ${MPA_TEMPORAL_NAMESPACE:-default}
+      MPA_TEMPORAL_API_KEY: ${MPA_TEMPORAL_API_KEY:-}
+      MPA_TEMPORAL_TASK_QUEUE: ${MPA_TEMPORAL_TASK_QUEUE:-mpa-agent-tasks}
+      MPA_PROJECTS_ROOT: ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
+      MPA_ARTIFACTS_ROOT: ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
+      OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
+      OPENHANDS_AGENT_SERVER_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
+      OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openai/gpt-5.5}
+      OPENHANDS_LLM_API_KEY: ${OPENHANDS_LLM_API_KEY:-}
+      OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
+    depends_on:
+      openhands:
+        condition: service_started
+    volumes:
+      - ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}:${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
+      - ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}:${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
+    expose:
+      - "8091"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    cpus: 0.15
+    mem_limit: 256m
+
+  web:
+    build:
+      context: ..
+      dockerfile: apps/web/Dockerfile
+    container_name: mpa-web
+    profiles: ["assistant"]
+    restart: unless-stopped
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:80"
+    cpus: 0.10
+    mem_limit: 128m
+
+  temporal:
+    image: temporalio/temporal:latest
+    container_name: mpa-temporal-dev
+    profiles: ["temporal-dev"]
+    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/var/lib/temporal/temporal.db"]
+    ports:
+      - "127.0.0.1:7233:7233"
+      - "127.0.0.1:8233:8233"
+    volumes:
+      - temporal_dev_data:/var/lib/temporal
+    cpus: 0.25
+    mem_limit: 512m
+
+networks:
+  research_internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  research_egress: {}
+
+volumes:
+  mpa_postgres_data:
+  hermes_data:
+  openhands_data:
+  temporal_dev_data:
+  intiligence_data:
