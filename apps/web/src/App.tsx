@@ -5,6 +5,15 @@ import ArchitectureMap from "./ArchitectureMap";
 type TranscriptItem = { role: "user" | "assistant" | "system"; text: string };
 type RunEvent = { event: string; data: string; time: string };
 type ProjectOption = { slug: string; name: string };
+type SystemStatus = {
+  overall: string;
+  checked_at: string;
+  services: Record<string, string>;
+  inference: { provider: string; model?: string; ready: boolean };
+  github: { app_ready: boolean };
+  realtime: { ready: boolean; model: string };
+  worker: { concurrency: number };
+};
 
 async function responseError(response: Response): Promise<string> {
   try {
@@ -41,6 +50,8 @@ export default function App() {
   const [taskId, setTaskId] = useState("");
   const [taskStatus, setTaskStatus] = useState("idle");
   const [taskEvents, setTaskEvents] = useState<RunEvent[]>([]);
+  const [pullRequestUrl, setPullRequestUrl] = useState("");
+  const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
   const [busy, setBusy] = useState(false);
@@ -159,10 +170,32 @@ export default function App() {
           const data = raw.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
           if (data) {
             setTaskEvents((items) => [...items.slice(-199), { event: eventName, data, time: new Date().toLocaleTimeString() }]);
-            if (eventName === "task.queued") setTaskStatus("queued");
-            else if (eventName === "task.started") setTaskStatus("running");
+            if (eventName === "task.queued") {
+              setTaskStatus("queued");
+              setPullRequestUrl("");
+            } else if (eventName === "task.started") setTaskStatus("running");
             else if (eventName === "task.awaiting_approval") setTaskStatus("awaiting_approval");
             else if (eventName === "task.cancel_requested") setTaskStatus("cancel_requested");
+
+            if (eventName === "task.pr_created") {
+              try {
+                const parsed = JSON.parse(data);
+                const url = String(parsed.url || "");
+                if (url.startsWith("https://github.com/")) {
+                  setPullRequestUrl(url);
+                  addTranscript("system", "Pull request created: " + url);
+                }
+              } catch {
+                addTranscript("system", "GitHub pull request was created; see the event details.");
+              }
+            } else if (eventName === "task.pr_blocked") {
+              try {
+                const parsed = JSON.parse(data);
+                addTranscript("system", "Pull request not created: " + String(parsed.reason || parsed.status || "GitHub App configuration is required."));
+              } catch {
+                addTranscript("system", "Pull request publishing is blocked; see the task event details.");
+              }
+            }
 
             if (["task.completed", "task.failed", "task.cancelled", "task.dispatch_failed"].includes(eventName)) {
               const terminal = eventName.replace("task.", "");
@@ -171,6 +204,8 @@ export default function App() {
               try {
                 const parsed = JSON.parse(data);
                 summary = String(parsed.summary || parsed.message || parsed.error || "");
+                const prUrl = String(parsed.pull_request?.url || "");
+                if (prUrl.startsWith("https://github.com/")) setPullRequestUrl(prUrl);
               } catch {
                 summary = data.slice(0, 500);
               }
@@ -594,6 +629,35 @@ export default function App() {
   }, [stopVoice]);
 
   useEffect(() => {
+    if (authState !== "authenticated") {
+      setSystemStatus(null);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    const refreshStatus = async () => {
+      try {
+        const response = await fetch("/v1/system/status", {
+          credentials: "same-origin",
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("System status unavailable");
+        const result = await response.json();
+        if (active) setSystemStatus(result as SystemStatus);
+      } catch {
+        if (active) setSystemStatus(null);
+      }
+    };
+    void refreshStatus();
+    const interval = window.setInterval(() => void refreshStatus(), 20000);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(interval);
+    };
+  }, [authState]);
+
+  useEffect(() => {
     if (authState !== "authenticated") return;
     let cancelled = false;
     const restoreWorkspace = async () => {
@@ -699,7 +763,7 @@ export default function App() {
             </div>
           </div>
 
-          <ArchitectureMap />
+          <ArchitectureMap status={systemStatus} />
 
           <section className="panel conversation-panel">
             <div className="panel-title">
@@ -763,6 +827,7 @@ export default function App() {
               <span className={"status-pill " + taskStatus}>{taskStatus.replaceAll("_", " ")}</span>
               <span className="muted">{taskEvents.length} events received</span>
             </div>
+            {pullRequestUrl && <p className="pr-link"><a href={pullRequestUrl} target="_blank" rel="noreferrer">Open generated GitHub pull request ?</a></p>}
             <div className="event-list">
               {taskEvents.length === 0 && <p className="empty-state compact">No durable coding task yet. Ask the live assistant to modify a registered project.</p>}
               {taskEvents.slice().reverse().map((item, index) => (

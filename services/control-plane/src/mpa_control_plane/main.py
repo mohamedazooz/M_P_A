@@ -1,5 +1,7 @@
+import asyncio
 import re
 import secrets
+from datetime import datetime, timezone
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
@@ -9,10 +11,12 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
+from .database import engine
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
 from .tasks import router as tasks_router
 
@@ -43,6 +47,75 @@ class LoginRequest(BaseModel):
 @app.get("/healthz", tags=["health"])
 async def healthz() -> dict[str, str]:
     return {"status": "ok", "service": "mpa-control-plane"}
+
+
+@app.get("/v1/system/status", tags=["system"])
+async def system_status(
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+) -> dict[str, Any]:
+    """Return non-secret health/readiness for the HTML5 operations map."""
+    settings = get_settings()
+
+    async def probe(client: httpx.AsyncClient, url: str) -> tuple[str, dict[str, Any]]:
+        try:
+            response = await client.get(url)
+            if not response.is_success:
+                return "degraded", {}
+            try:
+                body = response.json()
+            except ValueError:
+                body = {}
+            return "ok", body if isinstance(body, dict) else {}
+        except httpx.HTTPError:
+            return "unavailable", {}
+
+    try:
+        async with engine.connect() as connection:
+            await connection.execute(text("SELECT 1"))
+        database_status = "ok"
+    except Exception:
+        database_status = "unavailable"
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=1.5)) as client:
+        worker_result, hermes_result, openhands_result, bridge_result = await asyncio.gather(
+            probe(client, settings.task_dispatcher_url.rstrip("/") + "/healthz"),
+            probe(client, settings.hermes_api_server_url.rstrip("/") + "/health"),
+            probe(client, settings.openhands_agent_server_url.rstrip("/") + "/ready"),
+            probe(client, settings.mcp_bridge_url.rstrip("/") + "/healthz"),
+        )
+
+    worker_status, worker_data = worker_result
+    hermes_status, _ = hermes_result
+    openhands_status, _ = openhands_result
+    bridge_status, _ = bridge_result
+    model_ready = bool(worker_data.get("model_configured"))
+    github_ready = bool(worker_data.get("github_app_configured"))
+
+    services = {
+        "control_plane": "ok",
+        "postgresql": database_status,
+        "task_worker": worker_status,
+        "hermes": hermes_status,
+        "openhands": openhands_status,
+        "mcp_bridge": bridge_status,
+    }
+    core_ready = all(value == "ok" for value in services.values())
+    return {
+        "overall": "healthy" if core_ready and model_ready and github_ready else "degraded",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "services": services,
+        "inference": {
+            "provider": worker_data.get("model_provider", "openrouter"),
+            "model": worker_data.get("model"),
+            "ready": model_ready,
+        },
+        "github": {"app_ready": github_ready},
+        "realtime": {
+            "ready": bool(settings.openai_api_key.get_secret_value()),
+            "model": settings.realtime_model,
+        },
+        "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
+    }
 
 
 @app.post("/v1/auth/login", tags=["auth"])

@@ -79,7 +79,21 @@ async def require_service_token(
 async def healthz():
     if not getattr(app.state, "dbos_ready", False):
         raise HTTPException(status_code=503, detail="DBOS runtime is not ready")
-    return {"status": "ok", "durable_engine": "dbos", "storage": "postgresql"}
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "durable_engine": "dbos",
+        "storage": "postgresql",
+        "model_provider": "openrouter",
+        "model": settings.openhands_llm_model,
+        "model_configured": bool(settings.openhands_llm_api_key.get_secret_value()),
+        "github_app_configured": bool(
+            settings.github_app_id.strip()
+            and settings.github_app_installation_id.strip()
+            and settings.github_app_private_key.get_secret_value()
+        ),
+        "worker_concurrency": settings.worker_concurrency,
+    }
 
 
 @app.post("/internal/jobs/start")

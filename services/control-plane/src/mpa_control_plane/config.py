@@ -22,6 +22,8 @@ class Settings(BaseSettings):
     environment: str = "development"
     database_url: SecretStr = SecretStr("postgresql+asyncpg://mpa:change-me-locally@localhost:5432/mpa")
     task_dispatcher_url: str = "http://127.0.0.1:8091"
+    mcp_bridge_url: str = Field(default="http://mcp-bridge:8092", validation_alias="MPA_MCP_BRIDGE_URL")
+    openhands_agent_server_url: str = Field(default="http://openhands:8000", validation_alias="OPENHANDS_AGENT_SERVER_URL")
 
 
 @lru_cache

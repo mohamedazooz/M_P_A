@@ -11,7 +11,7 @@ Updated: 2026-11-29
 - Playwright MCP is reserved for JavaScript-heavy pages, browser interaction, and end-to-end tests.
 - Intiligence MCP is optional. It is disabled in the default assistant profile and can be started with the evidence profile if a persistent evidence registry is needed.
 - DBOS owns durable workflow and step checkpoints, retries, queue concurrency, cancellation, and recovery in PostgreSQL; no separate message broker is required.
-- OpenHands executes code changes in isolated Docker workspaces. It does not push, open PRs, merge, or deploy automatically.
+- OpenHands executes code changes in isolated Docker workspaces. The task worker's GitHub App broker creates branches and PRs after successful execution; it does not merge or deploy.
 - PostgreSQL stores project/task state and project-scoped memory. Every memory operation must include a project slug.
 
 ## MCP topology
@@ -55,7 +55,7 @@ Remote research MCPs are marked untrusted. The Hermes container sends outbound r
 5. Run focused tests, full relevant tests, lint/typecheck, production build, and container smoke tests.
 6. Inspect the final diff for secrets, generated files, destructive operations, and unrelated changes.
 7. Produce an auditable report with exact commands and passed/failed/blocked checks.
-8. Never push, open a PR, merge, or deploy without explicit user authorization.
+8. For coding tasks explicitly delegated for delivery, create a branch and pull request through the scoped GitHub App broker after checks and secret scanning. Never merge or deploy automatically.
 
 ## Live voice and execution
 

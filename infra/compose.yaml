@@ -146,6 +146,8 @@ services:
       MPA_ENVIRONMENT: ${MPA_ENVIRONMENT:-development}
       MPA_DATABASE_URL: ${MPA_DATABASE_URL_DOCKER:-postgresql+asyncpg://mpa:change-me-locally@postgres:5432/mpa}
       MPA_TASK_DISPATCHER_URL: "http://task-worker:8091"
+      MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
+      OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
@@ -206,6 +208,7 @@ services:
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       GATEWAY_ALLOW_ALL_USERS: "false"
@@ -284,9 +287,14 @@ services:
       MPA_ARTIFACTS_ROOT: ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       OPENHANDS_AGENT_SERVER_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
-      OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openai/gpt-5.5}
-      OPENHANDS_LLM_API_KEY: ${OPENHANDS_LLM_API_KEY:-}
+      OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openrouter/particle-ai/particle-1:free}
+      OPENHANDS_LLM_API_KEY: ${OPENROUTER_API_KEY:-${OPENHANDS_LLM_API_KEY:-}}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
+      GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
+      GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      GITHUB_APP_PRIVATE_KEY_PATH: /run/secrets/github-app-private-key.pem
     depends_on:
       postgres:
         condition: service_healthy
@@ -295,6 +303,7 @@ services:
     volumes:
       - ${MPA_PROJECTS_HOST_ROOT:?Set MPA_PROJECTS_HOST_ROOT in .env}:/workspace/projects
       - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts
+      - ${MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH:?Set MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH in .env}:/run/secrets/github-app-private-key.pem:ro
     expose:
       - "8091"
     healthcheck:

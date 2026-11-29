@@ -85,3 +85,9 @@ def test_realtime_endpoint_returns_only_ephemeral_secret(monkeypatch) -> None:
     assert session["audio"]["input"]["transcription"]["model"] == "gpt-live-transcribe"
     assert session["audio"]["input"]["turn_detection"]["type"] == "semantic_vad"
     assert "Exa and Firecrawl MCP" in session["instructions"]
+
+
+
+def test_system_status_requires_authentication() -> None:
+    response = client.get("/v1/system/status")
+    assert response.status_code == 401

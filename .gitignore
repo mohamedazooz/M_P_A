@@ -19,3 +19,7 @@ htmlcov/
 Thumbs.db
 worktrees/
 artifacts/
+
+# Local credentials and private keys
+secrets/
+*.pem
