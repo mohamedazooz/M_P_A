@@ -1,5 +1,7 @@
 import asyncio
+import base64
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -9,10 +11,17 @@ from uuid import UUID
 import httpx
 
 from .config import get_settings
+from .github_app import (
+    GitHubAppClient,
+    GitHubChange,
+    repository_parts,
+    validate_change,
+)
 
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
 _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
+_MAX_PR_TOTAL_BYTES = 10 * 1024 * 1024
 
 
 class GitCommandError(RuntimeError):
@@ -25,13 +34,18 @@ async def _run_git_async(
     *,
     timeout: int = 900,
     phase: str = "git",
+    env: dict[str, str] | None = None,
 ) -> str:
+    process_env = os.environ.copy()
+    if env:
+        process_env.update(env)
     process = await asyncio.create_subprocess_exec(
         "git",
         *args,
         cwd=str(cwd) if cwd else None,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        env=process_env,
     )
     communication = asyncio.create_task(process.communicate())
     loop = asyncio.get_running_loop()
@@ -84,6 +98,24 @@ def _validate_github_url(repository_url: str) -> None:
         raise ValueError("Only HTTPS GitHub repository URLs are supported by this worker.")
 
 
+async def _github_git_auth_env(repository_url: str) -> dict[str, str] | None:
+    settings = get_settings()
+    if not (
+        settings.github_app_id.strip()
+        and settings.github_app_installation_id.strip()
+        and settings.github_app_private_key.get_secret_value()
+    ):
+        return None
+    _, repo = repository_parts(repository_url)
+    token = await GitHubAppClient().installation_token(repo)
+    credential = base64.b64encode(("x-access-token:" + token).encode()).decode()
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraheader",
+        "GIT_CONFIG_VALUE_0": "AUTHORIZATION: basic " + credential,
+    }
+
+
 async def _ensure_repository(
     payload: dict[str, Any],
     requested_base: str | None = None,
@@ -109,6 +141,7 @@ async def _ensure_repository(
     if root not in repo_path.parents:
         raise ValueError("Project path escaped the configured projects root.")
 
+    git_auth_env = await _github_git_auth_env(repository_url)
     if not (repo_path / ".git").exists():
         if repo_path.exists() and any(repo_path.iterdir()):
             raise ValueError("Project directory exists but is not a Git repository.")
@@ -126,7 +159,8 @@ async def _ensure_repository(
                 ],
                 timeout=1800,
                 phase="cloning_repository",
-                    )
+                env=git_auth_env,
+            )
         except GitCommandError as exc:
             raise RuntimeError(
                 "Unable to clone the GitHub repository. It may be private; configure a GitHub App installation-token broker."
@@ -136,7 +170,7 @@ async def _ensure_repository(
             ["remote", "get-url", "origin"],
             repo_path,
             phase="checking_repository_origin",
-            )
+        )
         normalize = lambda value: value.rstrip("/").removesuffix(".git").lower()
         if normalize(remote) != normalize(repository_url):
             raise ValueError("The existing project clone has a different origin URL.")
@@ -145,7 +179,8 @@ async def _ensure_repository(
             repo_path,
             timeout=900,
             phase="fetching_repository",
-            )
+            env=git_auth_env,
+        )
 
     base_commit = requested_base or payload.get("base_commit")
     if base_commit:
@@ -158,25 +193,26 @@ async def _ensure_repository(
                 repo_path,
                 timeout=30,
                 phase="checking_base_commit",
-                    )
+            )
         except GitCommandError:
             await _run_git_async(
                 ["fetch", "origin", base_commit],
                 repo_path,
                 timeout=900,
                 phase="fetching_base_commit",
-                    )
+                env=git_auth_env,
+            )
             base_commit = await _run_git_async(
                 ["rev-parse", "FETCH_HEAD"],
                 repo_path,
                 phase="resolving_base_commit",
-                    )
+            )
     else:
         base_commit = await _run_git_async(
             ["rev-parse", "origin/" + default_branch],
             repo_path,
             phase="resolving_default_branch",
-            )
+        )
     return repo_path, str(base_commit)
 
 
@@ -196,7 +232,7 @@ class OpenHandsClient:
         *,
         timeout: float = 120.0,
         **kwargs: Any,
-    ) -> dict[str, Any]:
+    ) -> Any:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.request(
                 method,
@@ -208,7 +244,7 @@ class OpenHandsClient:
             if not response.content:
                 return {}
             result = response.json()
-            if not isinstance(result, dict):
+            if not isinstance(result, (dict, list)):
                 raise RuntimeError("OpenHands returned an invalid JSON object.")
             return result
 
@@ -225,6 +261,9 @@ class OpenHandsClient:
         llm: dict[str, Any] = {
             "model": settings.openhands_llm_model,
             "api_key": llm_key,
+            "num_retries": 5,
+            "retry_min_wait": 8,
+            "retry_max_wait": 64,
         }
         if settings.openhands_llm_base_url:
             llm["base_url"] = settings.openhands_llm_base_url
@@ -305,6 +344,96 @@ class OpenHandsClient:
             timeout=180.0,
         )
         return result if isinstance(result, list) else []
+
+    async def git_file_diff(self, conversation_id: str, path: str) -> dict[str, Any]:
+        normalized = path.replace("\\", "/").lstrip("/")
+        return await self.request(
+            "GET",
+            "/api/conversations/" + conversation_id + "/git/diff",
+            params={"path": "/workspace/" + normalized, "ref": "HEAD"},
+            timeout=180.0,
+        )
+
+
+async def publish_task_pull_request(
+    payload: dict[str, Any], conversation_id: str, summary: str, base_commit: str
+) -> dict[str, Any]:
+    settings = get_settings()
+    if not (
+        settings.github_app_id.strip()
+        and settings.github_app_installation_id.strip()
+        and settings.github_app_private_key.get_secret_value()
+    ):
+        return {
+            "status": "blocked",
+            "reason": (
+                "GitHub App credentials are not configured. Add the App ID, "
+                "installation ID, and private key to the local .env."
+            ),
+        }
+
+    try:
+        client = OpenHandsClient()
+        raw_changes = await client.git_changes(conversation_id)
+        changes: list[GitHubChange] = []
+        total_content_bytes = 0
+        for item in raw_changes:
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "")
+            status_value = item.get("status") or ""
+            status = str(getattr(status_value, "value", status_value)).upper()
+            validate_change(GitHubChange(path=path, status=status, content=None))
+            content: str | None = None
+            if status != "DELETED":
+                diff = await client.git_file_diff(conversation_id, path)
+                content = diff.get("modified")
+                if content is None:
+                    raise RuntimeError("OpenHands did not return file content for " + path)
+                total_content_bytes += len(content.encode("utf-8"))
+                if total_content_bytes > _MAX_PR_TOTAL_BYTES:
+                    raise ValueError("Task diff exceeds the 10 MiB GitHub PR safety limit.")
+            changes.append(GitHubChange(path=path, status=status, content=content))
+
+        if not changes:
+            return {"status": "no_changes", "reason": "The coding agent produced no Git changes."}
+
+        title = "M_P_A: " + str(payload["project_slug"]) + " task " + str(payload["task_id"])[:8]
+        for attempt in range(3):
+            try:
+                result = await GitHubAppClient().create_pull_request(
+                    repository_url=str(payload["repository_url"]),
+                    base_branch=str(payload.get("default_branch") or "main"),
+                    base_commit=base_commit,
+                    task_id=str(payload["task_id"]),
+                    title=title,
+                    summary=summary,
+                    changes=changes,
+                )
+                break
+            except httpx.HTTPStatusError as exc:
+                status = exc.response.status_code
+                rate_limited = status == 429 or (
+                    status == 403
+                    and exc.response.headers.get("X-RateLimit-Remaining") == "0"
+                )
+                if not (rate_limited or status in {500, 502, 503, 504}) or attempt == 2:
+                    raise
+                retry_after = exc.response.headers.get("Retry-After")
+                try:
+                    delay = float(retry_after) if retry_after else 2 ** attempt
+                except ValueError:
+                    delay = 2 ** attempt
+                await asyncio.sleep(min(max(delay, 1.0), 30.0))
+            except httpx.RequestError:
+                if attempt == 2:
+                    raise
+                await asyncio.sleep(2 ** attempt)
+        result["changed_files"] = len(changes)
+        return result
+    except Exception as exc:
+        # A GitHub publishing failure must not erase a successful coding artifact.
+        return {"status": "failed", "reason": str(exc)[:1200]}
 
 
 async def _report_event(task_id: str, event_type: str, payload: dict[str, Any]) -> None:

@@ -23,13 +23,21 @@ class Settings(BaseSettings):
         default=SecretStr(""), validation_alias="OPENHANDS_AGENT_SERVER_KEY"
     )
     openhands_llm_model: str = Field(
-        default="openai/gpt-5.5", validation_alias="OPENHANDS_LLM_MODEL"
+        default="openrouter/particle-ai/particle-1:free",
+        validation_alias="OPENHANDS_LLM_MODEL",
     )
     openhands_llm_api_key: SecretStr = Field(
         default=SecretStr(""), validation_alias="OPENHANDS_LLM_API_KEY"
     )
     openhands_llm_base_url: str = Field(
         default="", validation_alias="OPENHANDS_LLM_BASE_URL"
+    )
+    github_app_id: str = Field(default="", validation_alias="GITHUB_APP_ID")
+    github_app_installation_id: str = Field(
+        default="", validation_alias="GITHUB_APP_INSTALLATION_ID"
+    )
+    github_app_private_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="GITHUB_APP_PRIVATE_KEY"
     )
     poll_interval_seconds: float = Field(default=2.0, ge=1.0, le=10.0)
 

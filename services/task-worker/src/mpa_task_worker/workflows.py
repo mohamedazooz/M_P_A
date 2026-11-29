@@ -5,7 +5,12 @@ from typing import Any
 
 from dbos import DBOS
 
-from .activities import OpenHandsClient, _ensure_repository, _report_event
+from .activities import (
+    OpenHandsClient,
+    _ensure_repository,
+    _report_event,
+    publish_task_pull_request,
+)
 from .config import get_settings
 
 
@@ -95,6 +100,20 @@ async def collect_and_persist_artifact(
     }
 
 
+@DBOS.step(
+    timeout_seconds=900,
+    retries_allowed=True,
+    max_attempts=2,
+    interval_seconds=10,
+)
+async def publish_github_pull_request(
+    payload: dict[str, Any], conversation_id: str, summary: str, base_commit: str
+) -> dict[str, Any]:
+    return await publish_task_pull_request(
+        payload, conversation_id, summary, base_commit
+    )
+
+
 @DBOS.workflow()
 async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
     task_id = str(payload["task_id"])
@@ -139,6 +158,17 @@ async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
                 + ". Final response: "
                 + str(result.get("summary") or "")[:1200]
             )
+        pull_request = await publish_github_pull_request(
+            payload,
+            conversation_id,
+            str(result.get("summary") or ""),
+            base_commit,
+        )
+        result["pull_request"] = pull_request
+        if pull_request.get("status") == "created":
+            await report_event(task_id, "task.pr_created", pull_request)
+        elif pull_request.get("status") != "no_changes":
+            await report_event(task_id, "task.pr_blocked", pull_request)
         await report_event(task_id, "task.completed", result)
         return result
     except BaseException as exc:

@@ -27,20 +27,20 @@ The selected project slug may be passed into the Realtime session. Otherwise the
 1. The Control Plane creates a task row and a `task.created` event in PostgreSQL.
 2. An idempotent workflow request is sent to the Task Worker dispatcher.
 3. DBOS records the workflow and schedules the coding activity.
-4. The worker checks out a registered public GitHub repository under the shared projects root.
+4. The worker checks out a registered GitHub repository under the shared projects root; private repositories use a short-lived installation token from the GitHub App.
 5. OpenHands Agent Server creates a Docker-isolated conversation and a separate Git worktree at the selected base commit.
 6. The worker heartbeats to DBOS, polls OpenHands execution status, and records task progress events.
-7. On completion, it saves a result artifact and persists the final task result in PostgreSQL.
+7. On completion, it saves a result artifact, attempts GitHub branch/PR publication through a short-lived GitHub App installation token, and persists the final task result in PostgreSQL. If App credentials are absent or the PR operation fails, the coding artifact still completes and the PR failure is reported separately.
 8. The UI streams task events with Server-Sent Events; Hermes can query recent events through MCP.
 
-The coding worker runs one task at a time by default on the 2 vCPU / 4 GB target. It does not push, open PRs, or merge.
+The coding worker runs one task at a time by default on the 2 vCPU / 4 GB target. It creates a branch and PR only through the scoped GitHub App broker when configured; it never merges.
 
 ## Approval and cancellation
 
 - User cancellation is routed through the Control Plane to DBOS; a running OpenHands conversation receives an interrupt request.
 - OpenHands confirmation states are reported as `task.awaiting_approval` and are not treated as successful completion.
 - The interactive approval/resume bridge is not implemented yet. Until it is, an unexpected confirmation state stops the coding activity with an explicit failure rather than silently proceeding.
-- GitHub write/PR and merge permissions remain separate future capabilities.
+- GitHub branch/PR publication is implemented through a repository-scoped GitHub App. Merge permission is intentionally not used.
 
 ## Telegram and other messaging
 
@@ -48,6 +48,6 @@ Hermes' messaging gateway owns Telegram and its other supported channels. `TELEG
 
 ## Current limitations
 
-- The task worker clones public GitHub repositories. Private repository support requires a GitHub App installation-token broker; personal access tokens must not be placed in agent containers or repository URLs.
-- Task results are stored as artifacts and database records. The PR creation and merge workflow is not yet connected.
-- Intiligence MCP, Docker MCP Gateway, and Playwright MCP are staged for later integration.
+- GitHub App installation and credentials are required for private repository cloning and PR publication; personal access tokens must not be placed in agent containers or repository URLs.
+- Task results are stored as artifacts and database records. PR creation is connected but remains inactive until GitHub App credentials are configured. Merge remains disabled.
+- Exa, Firecrawl, and Playwright MCP are configured; Playwright browser-action smoke tests remain pending. Intiligence is optional, and Docker MCP Gateway lifecycle integration remains staged.

@@ -1,4 +1,7 @@
 import asyncio
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
 
 import pytest
 from fastapi import HTTPException
@@ -43,3 +46,30 @@ def test_internal_service_token_is_required(monkeypatch: pytest.MonkeyPatch) -> 
     with pytest.raises(HTTPException) as exc_info:
         asyncio.run(require_service_token(None))
     assert exc_info.value.status_code == 401
+
+
+
+def test_healthz_exposes_only_non_secret_readiness(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mpa_task_worker.service as service
+
+    settings = SimpleNamespace(
+        openhands_llm_model="openrouter/particle-ai/particle-1:free",
+        openhands_llm_api_key=SecretStr("private-key-never-returned"),
+        github_app_id="",
+        github_app_installation_id="",
+        github_app_private_key=SecretStr(""),
+        worker_concurrency=1,
+    )
+    monkeypatch.setattr(service, "get_settings", lambda: settings)
+    service.app.state.dbos_ready = True
+    try:
+        response = TestClient(service.app).get("/healthz")
+    finally:
+        service.app.state.dbos_ready = False
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["model_provider"] == "openrouter"
+    assert body["model_configured"] is True
+    assert body["github_app_configured"] is False
+    assert "private-key-never-returned" not in response.text
