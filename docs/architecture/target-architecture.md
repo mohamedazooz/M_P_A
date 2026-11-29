@@ -3,11 +3,11 @@
 ## Design decisions
 
 - **Hermes is the primary Personal Agent runtime.** It owns the everyday conversation, messaging channels, skills, and its native persistent memory.
-- **Temporal owns durable task execution.** Long-running coding jobs are not represented as a fragile in-memory chat loop.
+- **DBOS owns durable task execution.** Long-running coding jobs are not represented as a fragile in-memory chat loop.
 - **OpenHands is the coding execution engine.** Each task runs in its own Docker conversation and Git worktree.
 - **The M_P_A Control Plane is the policy and state boundary.** It owns project registration, task lifecycle, live-session credential minting, and the task event log.
 - **MCP is the integration contract.** Hermes receives a narrow bridge to M_P_A operations; research and browser tools will be attached through separate governed adapters.
-- **The 2 vCPU / 4 GB server is a control plane, not a local-model host.** Use hosted model APIs and one concurrent coding task. Use an external Temporal endpoint for production.
+- **The 2 vCPU / 4 GB server is a control plane, not a local-model host.** Use hosted model APIs and one concurrent coding task. Use an external DBOS endpoint for production.
 - **No automatic GitHub push or merge.** The intended path is task → isolated worktree → tests → artifact → review → separately approved PR.
 
 ## Runtime map
@@ -29,7 +29,7 @@ Telegram / Discord / Slack ────────────────┤
                                                      v
                                               Task Dispatcher
                                                      |
-                                                  Temporal
+                                                  DBOS
                                                      |
                                                Task Worker
                                                      |
@@ -54,7 +54,7 @@ Tool lifecycle: Docker MCP Gateway ─ planned policy integration
 - General research, planning, and conversational delegation.
 - Calls M_P_A task tools through the dedicated MCP bridge.
 
-Hermes is not the source of truth for task state. PostgreSQL and Temporal are.
+Hermes is not the source of truth for task state. PostgreSQL and DBOS are.
 
 ### M_P_A Control Plane
 
@@ -76,7 +76,7 @@ Exposes only:
 
 Hermes receives a dedicated MCP token. The bridge holds the broader Control Plane service token.
 
-### Temporal Task Worker
+### DBOS Task Worker
 
 - Starts workflows with deterministic IDs.
 - Heartbeats long-running activities.
@@ -123,9 +123,9 @@ Target VPS: 2 vCPU / 4 GB RAM.
 - Hosted LLM APIs; no local model server.
 - PostgreSQL with a bounded memory budget.
 - Hermes and Control Plane remain always on.
-- One Temporal worker activity at a time.
+- One DBOS worker activity at a time.
 - OpenHands conversation containers capped at 1 GB RAM and 0.5 CPU by default.
-- Temporal Cloud or another external Temporal endpoint in production; local Temporal dev server is for workstation development only.
+- DBOS runs inside the task-worker process and stores workflow checkpoints in the existing PostgreSQL database (dbos schema).
 - Persistent project and artifact directories on disk.
 
 ## Implemented in this repository
@@ -133,7 +133,7 @@ Target VPS: 2 vCPU / 4 GB RAM.
 - Hermes as the selected primary runtime.
 - Owner-authenticated Control Plane and PostgreSQL project/task registry.
 - Durable task API with idempotency, status, task events, and SSE.
-- Temporal dispatcher/worker service and OpenHands Agent Server adapter.
+- DBOS dispatcher/worker service and OpenHands Agent Server adapter.
 - Isolated OpenHands conversation/worktree request with resource limits.
 - Hermes MCP bridge for task management.
 - WebRTC Realtime credential broker and live voice tools for coding tasks.
@@ -148,7 +148,7 @@ Target VPS: 2 vCPU / 4 GB RAM.
 - Docker MCP Gateway and Playwright MCP policy integration.
 - Full project-scoped memory and pgvector retrieval.
 - Telegram identity linking and unified conversation/task context.
-- Temporal Cloud TLS/API-key configuration, image digest pinning, backup/restore, and recovery drills.
+- DBOS/PostgreSQL backup and restore, workflow versioning, and crash-recovery drills.
 - Network egress policy, disk quotas, artifact janitor, and full tool audit trail.
 
-These are implementation slices, not reasons to install additional agent runtimes. Hermes remains the selected primary runtime; Temporal and OpenHands have separate responsibilities.
+These are implementation slices, not reasons to install additional agent runtimes. Hermes remains the selected primary runtime; DBOS and OpenHands have separate responsibilities.

@@ -1,37 +1,166 @@
-from datetime import timedelta
+import asyncio
+import json
+from pathlib import Path
 from typing import Any
 
-from temporalio import workflow
-from temporalio.common import RetryPolicy
+from dbos import DBOS
+
+from .activities import OpenHandsClient, _ensure_repository, _report_event
+from .config import get_settings
 
 
-@workflow.defn(name="mpa.task.v1")
-class MpaTaskWorkflow:
-    @workflow.run
-    async def run(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            return await workflow.execute_activity(
-                "execute_coding_task",
-                payload,
-                start_to_close_timeout=timedelta(hours=6),
-                heartbeat_timeout=timedelta(minutes=5),
-                retry_policy=RetryPolicy(
-                    initial_interval=timedelta(seconds=5),
-                    backoff_coefficient=2.0,
-                    maximum_interval=timedelta(minutes=2),
-                    maximum_attempts=2,
-                ),
+@DBOS.step(retries_allowed=True, interval_seconds=2, max_attempts=3, timeout_seconds=1800, preemptible=True)
+async def prepare_repository(payload: dict[str, Any]) -> dict[str, str]:
+    repo_path, base_commit = await _ensure_repository(payload)
+    return {"repo_path": str(repo_path), "base_commit": base_commit}
+
+
+@DBOS.step(retries_allowed=True, interval_seconds=1, max_attempts=5, timeout_seconds=30)
+async def report_event(task_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    await _report_event(task_id, event_type, payload)
+
+
+@DBOS.step(timeout_seconds=600)
+async def create_openhands_conversation(
+    payload: dict[str, Any], repo_path: str, base_commit: str
+) -> str:
+    # The task ID is also included in OpenHands tags for external reconciliation.
+    return await OpenHandsClient().start_conversation(payload, Path(repo_path), base_commit)
+
+
+@DBOS.step(timeout_seconds=120, retries_allowed=True, max_attempts=3, interval_seconds=2)
+async def start_openhands_conversation(conversation_id: str) -> str:
+    client = OpenHandsClient()
+    info = await client.get_conversation(conversation_id)
+    status = str(info.get("execution_status") or "").lower()
+    if status in {"idle", "paused"}:
+        await client.run_conversation(conversation_id)
+        return "running"
+    return status
+
+
+@DBOS.step(preemptible=True, timeout_seconds=86400)
+async def wait_for_openhands_conversation(conversation_id: str) -> str:
+    client = OpenHandsClient()
+    while True:
+        info = await client.get_conversation(conversation_id)
+        status = str(info.get("execution_status") or "").lower()
+        if status in {"finished", "error", "stuck"}:
+            return status
+        if status == "waiting_for_confirmation":
+            raise RuntimeError(
+                "OpenHands requested confirmation, but the approval bridge is not enabled yet."
             )
-        except workflow.CancelledError:
-            raise
-        except Exception:
-            await workflow.execute_activity(
-                "report_task_failed",
-                {
-                    "task_id": str(payload["task_id"]),
-                    "message": "The coding task failed. Inspect its OpenHands conversation and Temporal history.",
-                },
-                start_to_close_timeout=timedelta(seconds=30),
-                retry_policy=RetryPolicy(maximum_attempts=3),
+        await asyncio.sleep(get_settings().poll_interval_seconds)
+
+
+@DBOS.step(timeout_seconds=900, retries_allowed=True, max_attempts=3, interval_seconds=2)
+async def collect_and_persist_artifact(
+    payload: dict[str, Any], conversation_id: str, base_commit: str
+) -> dict[str, Any]:
+    client = OpenHandsClient()
+    final_text = await client.final_response(conversation_id)
+    diff = await client.git_diff(conversation_id)
+    changes = await client.git_changes(conversation_id)
+    settings = get_settings()
+    project_slug = str(payload["project_slug"])
+    task_id = str(payload["task_id"])
+    artifact_dir = settings.artifacts_root / project_slug
+    artifact_dir.mkdir(parents=True, exist_ok=True)
+    artifact_path = artifact_dir / (task_id + ".json")
+    artifact = {
+        "task_id": task_id,
+        "project_slug": project_slug,
+        "repository_url": payload["repository_url"],
+        "base_commit": base_commit,
+        "conversation_id": conversation_id,
+        "final_response": final_text,
+        "git_diff": diff,
+        "git_changes": changes,
+    }
+    await asyncio.to_thread(
+        artifact_path.write_text,
+        json.dumps(artifact, indent=2, ensure_ascii=False, default=str),
+        "utf-8",
+    )
+    return {
+        "summary": final_text[:8000],
+        "conversation_id": conversation_id,
+        "base_commit": base_commit,
+        "artifact_path": str(artifact_path),
+        "changed_files": len(changes),
+        "status": "finished",
+        "push_performed": False,
+        "merge_performed": False,
+    }
+
+
+@DBOS.workflow()
+async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
+    task_id = str(payload["task_id"])
+    project_slug = str(payload["project_slug"])
+    conversation_id: str | None = None
+    try:
+        await report_event(
+            task_id,
+            "task.started",
+            {"project_slug": project_slug, "dispatcher": "dbos"},
+        )
+        await report_event(
+            task_id,
+            "task.progress",
+            {"phase": "preparing_repository", "project_slug": project_slug},
+        )
+        prepared = await prepare_repository(payload)
+        repo_path = prepared["repo_path"]
+        base_commit = prepared["base_commit"]
+
+        conversation_id = await create_openhands_conversation(
+            payload, repo_path, base_commit
+        )
+        await report_event(
+            task_id,
+            "task.progress",
+            {
+                "phase": "conversation_created",
+                "conversation_id": conversation_id,
+                "base_commit": base_commit,
+            },
+        )
+        await start_openhands_conversation(conversation_id)
+        final_status = await wait_for_openhands_conversation(conversation_id)
+        result = await collect_and_persist_artifact(
+            payload, conversation_id, base_commit
+        )
+        if final_status != "finished":
+            raise RuntimeError(
+                "OpenHands ended with execution status "
+                + final_status
+                + ". Final response: "
+                + str(result.get("summary") or "")[:1200]
             )
-            raise
+        await report_event(task_id, "task.completed", result)
+        return result
+    except BaseException as exc:
+        if exc.__class__.__name__ == "DBOSWorkflowCancelledError":
+            try:
+                await _report_event(
+                    task_id,
+                    "task.cancelled",
+                    {"conversation_id": conversation_id},
+                )
+            except Exception:
+                pass
+        elif isinstance(exc, Exception):
+            try:
+                await _report_event(
+                    task_id,
+                    "task.failed",
+                    {
+                        "code": "coding_worker_failed",
+                        "message": str(exc)[:1000] or "The coding worker failed.",
+                    },
+                )
+            except Exception:
+                pass
+        raise

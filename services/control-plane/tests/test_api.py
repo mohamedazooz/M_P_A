@@ -81,4 +81,7 @@ def test_realtime_endpoint_returns_only_ephemeral_secret(monkeypatch) -> None:
         "stop_hermes_run",
     ]
     assert session["tool_choice"] == "auto"
+    assert session["model"] == "gpt-realtime-2.1"
+    assert session["audio"]["input"]["transcription"]["model"] == "gpt-live-transcribe"
     assert session["audio"]["input"]["turn_detection"]["type"] == "semantic_vad"
+    assert "Exa and Firecrawl MCP" in session["instructions"]

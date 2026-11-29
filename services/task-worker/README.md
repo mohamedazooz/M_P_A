@@ -1,26 +1,37 @@
-# M_P_A Task Worker
+# Task Worker
 
-This service is the Temporal dispatcher and worker for durable coding tasks.
+The Task Worker is the durable coding-workflow runtime. It uses **DBOS with PostgreSQL**; Temporal and Redis are not runtime dependencies.
 
-- The Control Plane creates a task record in PostgreSQL and sends an idempotent workflow request here.
-- Temporal stores workflow state and retries; this service runs one coding activity at a time on the 2 vCPU / 4 GB target.
-- The activity checks out a registered public GitHub repository into the shared project root, asks OpenHands Agent Server to create a Docker-isolated conversation and Git worktree, polls execution status, and stores a result artifact.
-- The activity heartbeats during Git operations and OpenHands startup, and stores the OpenHands conversation ID in Temporal heartbeat details so a retry can resume polling.
-- The worker reports progress and terminal status back to the Control Plane using the internal service token.
-- It never pushes or merges. Patch/result artifacts are reviewed before a separate GitHub write broker can create a PR.
+## Responsibilities
 
-## Temporal connection
+- Accept authenticated internal dispatch and cancellation requests from the Control Plane.
+- Persist workflow state, step results, retries, and execution history in the DBOS system schema.
+- Prepare an isolated project worktree, start an OpenHands conversation, wait for completion, and persist the resulting artifact/event state.
+- Run one coding workflow at a time by default on the 2 vCPU / 4 GB target.
 
-For local development, point MPA_TEMPORAL_ADDRESS at the local Temporal dev server and leave MPA_TEMPORAL_API_KEY empty.
+## Required configuration
 
-For Temporal Cloud, set the namespace endpoint, namespace, and MPA_TEMPORAL_API_KEY. The Temporal Python SDK automatically enables TLS when an API key is supplied.
+- `MPA_API_TOKEN`: shared internal service token.
+- `MPA_DBOS_SYSTEM_DATABASE_URL`: PostgreSQL connection URL dedicated to DBOS system state (can use the same PostgreSQL server with a separate schema).
+- `MPA_DBOS_SYSTEM_SCHEMA`: defaults to `dbos`.
+- `MPA_DBOS_APPLICATION_VERSION`: workflow compatibility version.
+- `MPA_CONTROL_PLANE_URL`: internal Control Plane URL.
+- `MPA_PROJECTS_ROOT` and `MPA_ARTIFACTS_ROOT`: writable mounted directories.
+- `OPENHANDS_AGENT_SERVER_URL` and `OPENHANDS_AGENT_SERVER_KEY`: OpenHands runtime endpoint and key.
+- `OPENHANDS_LLM_MODEL`; `OPENHANDS_LLM_API_KEY` and `OPENHANDS_LLM_BASE_URL` when required by the selected provider.
 
-The local Temporal dev server is not intended for the production 2 vCPU / 4 GB VPS; use an external Temporal endpoint there.
+## Internal endpoints
 
-## Repository access
+- `GET /healthz`: readiness including DBOS runtime initialization.
+- `POST /internal/jobs/start`: enqueue a workflow with a stable workflow ID.
+- `POST /internal/jobs/cancel`: request workflow cancellation.
 
-Private GitHub repositories are deliberately unsupported until a GitHub App installation-token broker is configured. Do not solve this by placing a personal access token in a coding container or repository URL.
+All internal endpoints require the shared service bearer token. Do not expose this service publicly.
 
-## Approval boundary
+## Local checks
 
-OpenHands confirmation prompts currently stop the task with an explicit awaiting-approval event; the interactive approval/resume bridge is a later slice. The default agent policy is non-interactive, but any unexpected confirmation state is not treated as success.
+```bash
+python -m pytest -q
+```
+
+The Compose stack waits for PostgreSQL health before starting the worker, and the Control Plane waits for worker health before accepting task dispatch. DBOS workflow history is persisted in PostgreSQL across worker restarts.

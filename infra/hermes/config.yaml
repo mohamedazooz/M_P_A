@@ -1,15 +1,48 @@
+skills:
+  external_dirs:
+    - /opt/mpa-skills
+
 mcp_servers:
   mpa_control_plane:
     url: "http://mcp-bridge:8092/mcp"
     headers:
       Authorization: "Bearer ${MPA_HERMES_MCP_TOKEN}"
     connect_timeout: 15
-    timeout: 30
-  intiligence_research:
+    timeout: 60
+    supports_parallel_tool_calls: false
+
+  exa_search:
+    url: "https://mcp.exa.ai/mcp"
+    connect_timeout: 20
+    timeout: 90
+    trust: untrusted
+    supports_parallel_tool_calls: true
+    tools:
+      include:
+        - web_search_exa
+        - web_fetch_exa
+
+  firecrawl_web:
+    url: "https://mcp.firecrawl.dev/v2/mcp"
+    connect_timeout: 25
+    timeout: 120
+    trust: untrusted
+    supports_parallel_tool_calls: false
+    tools:
+      include:
+        - firecrawl_search
+        - firecrawl_scrape
+        - firecrawl_parse
+
+  intiligence_evidence:
+    enabled: false
     url: "http://intiligence-mcp:8000/mcp"
     connect_timeout: 20
     timeout: 120
+    trust: untrusted
+
   playwright_browser:
     url: "http://playwright-mcp:8931/mcp"
     connect_timeout: 20
     timeout: 120
+    trust: untrusted

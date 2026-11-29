@@ -1,26 +1,34 @@
 # Control Plane
 
-This service is the policy boundary between Hermes and execution services.
+FastAPI service for owner authentication, projects, coding tasks, task events, Hermes runs, and short-lived Realtime client secrets.
 
-## Local setup
+## Authentication
 
-Run commands from the M_P_A repository root so the service reads the root .env file:
+- Browser login uses the owner password and an HTTP-only session cookie. Mutating browser requests are protected by a CSRF token.
+- Internal service-to-service endpoints use `MPA_API_TOKEN` as a bearer token.
+- Provider API keys and the internal token remain server-side; never place them in frontend bundles.
 
-1. Create a Python 3.12 virtual environment.
-2. Install with: pip install -e "services/control-plane[dev]".
-3. Copy .env.example to .env and replace all placeholder secrets.
-4. Generate the owner password hash with: python scripts/generate_owner_password_hash.py; paste it into MPA_OWNER_PASSWORD_HASH.
-5. Set OPENAI_API_KEY only on the server that runs this service.
-6. Set HERMES_API_SERVER_KEY to the same value used by Hermes API_SERVER_KEY.
-7. Start with: uvicorn mpa_control_plane.main:app --app-dir services/control-plane/src --host 127.0.0.1 --port 8080.
+## Main endpoints
 
-## Current endpoints
+- `GET /healthz`
+- `POST /v1/auth/login`, `GET /v1/auth/me`, `POST /v1/auth/logout`
+- `POST /v1/projects`, `GET /v1/projects`
+- `POST /v1/tasks`, `GET /v1/tasks`, `GET /v1/tasks/{task_id}`
+- `GET /v1/tasks/{task_id}/events/recent`, `GET /v1/tasks/{task_id}/events`
+- `POST /v1/tasks/{task_id}/cancel`
+- `POST /v1/realtime/client-secret`
+- `POST /v1/hermes/runs`, `GET /v1/hermes/runs/{run_id}`, `POST /v1/hermes/runs/{run_id}/stop`, `GET /v1/hermes/runs/{run_id}/events`
 
-- GET /healthz — liveness.
-- POST /v1/realtime/client-secret — mints a short-lived Realtime client secret and includes the delegate_to_hermes function tool. The permanent provider key stays server-side.
-- POST /v1/hermes/runs — starts an idempotent Hermes run through its private API server.
-- GET /v1/hermes/runs/{run_id} — reads run status.
-- GET /v1/hermes/runs/{run_id}/events — streams Hermes progress events.
-- POST /v1/hermes/runs/{run_id}/stop — requests a stop.
+Internal worker callbacks are under `/internal/` and require the service token.
 
-All current write/read routes require the internal MPA bearer token. Do not put that token or the Hermes API_SERVER_KEY in browser code. Browser login/session auth and the Temporal task API are the next implementation slice; keep the service bound to loopback or an internal Docker network until then.
+## Durable task dispatch
+
+The Control Plane stores task/project/event records in the application database and dispatches a stable workflow ID to the Task Worker. The Task Worker runs **DBOS** workflows with PostgreSQL-backed durable execution state. The application database and DBOS system schema are separate logical concerns; Redis and Temporal Cloud are not required.
+
+## Local development
+
+Use the repository-root `.env.example` as the configuration reference and `infra/compose.yaml` for the supported local stack. Keep `.env` and all credentials out of Git. Run tests with:
+
+```bash
+python -m pytest services/control-plane/tests -q
+```

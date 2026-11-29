@@ -14,7 +14,7 @@ from .auth import require_api_token, require_authenticated_read, require_authent
 from .database import SessionLocal, get_db_session
 from .models import Project, ProjectMemory, Task, TaskEvent
 from .schemas import ProjectCreate, ProjectMemoryCreate, ProjectMemoryView, ProjectView, TaskCreate, TaskEventCreate, TaskEventView, TaskView
-from .temporal_client import cancel_task_workflow, start_task_workflow
+from .queue_client import cancel_task_job, start_task_job
 
 router = APIRouter()
 
@@ -53,7 +53,7 @@ async def _dispatch_task(task: Task, project: Project, session: AsyncSession) ->
         "prompt": task.prompt,
     }
     try:
-        await start_task_workflow(payload, task.workflow_id)
+        await start_task_job(payload, task.workflow_id)
         task.status = "queued"
         task.error = None
         session.add(
@@ -66,8 +66,8 @@ async def _dispatch_task(task: Task, project: Project, session: AsyncSession) ->
     except Exception:
         task.status = "dispatch_failed"
         task.error = {
-            "code": "temporal_unavailable",
-            "message": "The durable workflow service did not accept this task.",
+            "code": "task_queue_unavailable",
+            "message": "The durable task queue did not accept this task.",
         }
         session.add(
             TaskEvent(
@@ -353,9 +353,9 @@ async def cancel_task(
     if task.status in {"completed", "failed", "cancelled", "dispatch_failed"}:
         raise HTTPException(status_code=409, detail="Task is already terminal")
     try:
-        await cancel_task_workflow(task.workflow_id)
+        await cancel_task_job(task.workflow_id)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail="Temporal could not cancel the task") from exc
+        raise HTTPException(status_code=502, detail="The task queue could not cancel the job") from exc
     if task.status == "queued":
         task.status = "cancelled"
         event_type = "task.cancelled"

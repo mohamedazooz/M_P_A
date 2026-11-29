@@ -8,7 +8,7 @@ WORKDIR /app
 COPY services/control-plane/pyproject.toml ./pyproject.toml
 COPY services/control-plane/src ./src
 
-RUN pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir --retries 10 --timeout 60 --index-url https://pypi.org/simple .
 
 EXPOSE 8080
 

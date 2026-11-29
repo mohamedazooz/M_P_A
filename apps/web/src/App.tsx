@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import ArchitectureMap from "./ArchitectureMap";
 
 type TranscriptItem = { role: "user" | "assistant" | "system"; text: string };
 type RunEvent = { event: string; data: string; time: string };
@@ -49,6 +50,7 @@ export default function App() {
   const channelRef = useRef<RTCDataChannel | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const handledCallsRef = useRef<Set<string>>(new Set());
+  const handledRunCompletionRef = useRef<Set<string>>(new Set());
   const eventAbortRef = useRef<AbortController | null>(null);
   const taskAbortRef = useRef<AbortController | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -89,9 +91,30 @@ export default function App() {
             try {
               const parsed = JSON.parse(data);
               const statusText = String(parsed.status || parsed.type || eventName).toLowerCase();
-              if (statusText.includes("complete") || statusText.includes("finished")) setRunStatus("completed");
-              else if (statusText.includes("fail") || statusText.includes("error")) setRunStatus("failed");
-              else if (statusText.includes("stop") || statusText.includes("cancel")) setRunStatus("stopped");
+              const terminal = statusText.includes("complete") || statusText.includes("finish")
+                ? "completed"
+                : statusText.includes("fail") || statusText.includes("error")
+                  ? "failed"
+                  : statusText.includes("stop") || statusText.includes("cancel")
+                    ? "stopped"
+                    : "";
+              if (terminal) {
+                setRunStatus(terminal);
+                if (!handledRunCompletionRef.current.has(id)) {
+                  handledRunCompletionRef.current.add(id);
+                  const summary = String(parsed.summary || parsed.message || parsed.error || data).slice(0, 5000);
+                  const notice = "Hermes run " + id + " " + terminal + ". " + summary;
+                  addTranscript("system", notice);
+                  const channel = channelRef.current;
+                  if (channel && channel.readyState === "open") {
+                    channel.send(JSON.stringify({
+                      type: "conversation.item.create",
+                      item: { type: "message", role: "system", content: [{ type: "input_text", text: notice + " Summarize the completed work to the user, distinguish verified results from limitations, and do not claim anything beyond this report." }] },
+                    }));
+                    channel.send(JSON.stringify({ type: "response.create" }));
+                  }
+                }
+              }
             } catch {
               // Keep raw event text visible when the upstream payload is not JSON.
             }
@@ -106,7 +129,7 @@ export default function App() {
         setRunStatus("event_stream_error");
       }
     }
-  }, []);
+  }, [addTranscript]);
 
   const streamTaskEvents = useCallback(async (id: string, afterId = 0) => {
     taskAbortRef.current?.abort();
@@ -676,6 +699,8 @@ export default function App() {
             </div>
           </div>
 
+          <ArchitectureMap />
+
           <section className="panel conversation-panel">
             <div className="panel-title">
               <div><span className="live-indicator"></span><strong>Conversation</strong></div>
@@ -728,7 +753,7 @@ export default function App() {
 
           <section className="panel task-panel">
             <div className="panel-title">
-              <div><strong>Durable coding task</strong><span className="muted small-text">Temporal + OpenHands</span></div>
+              <div><strong>Durable coding task</strong><span className="muted small-text">DBOS + OpenHands</span></div>
               <div className="task-actions">
                 {taskId && <code>{taskId}</code>}
                 {taskId && <button className="ghost danger" onClick={cancelTask}>Cancel task</button>}

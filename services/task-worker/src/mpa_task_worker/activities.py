@@ -7,7 +7,6 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
-from temporalio import activity
 
 from .config import get_settings
 
@@ -26,7 +25,6 @@ async def _run_git_async(
     *,
     timeout: int = 900,
     phase: str = "git",
-    heartbeat_context: dict[str, Any] | None = None,
 ) -> str:
     process = await asyncio.create_subprocess_exec(
         "git",
@@ -40,7 +38,6 @@ async def _run_git_async(
     deadline = loop.time() + timeout
     try:
         while not communication.done():
-            activity.heartbeat({**(heartbeat_context or {}), "phase": phase})
             remaining = deadline - loop.time()
             if remaining <= 0:
                 process.kill()
@@ -90,7 +87,6 @@ def _validate_github_url(repository_url: str) -> None:
 async def _ensure_repository(
     payload: dict[str, Any],
     requested_base: str | None = None,
-    heartbeat_context: dict[str, Any] | None = None,
 ) -> tuple[Path, str]:
     settings = get_settings()
     slug = str(payload["project_slug"])
@@ -105,7 +101,6 @@ async def _ensure_repository(
         ["check-ref-format", "--branch", default_branch],
         timeout=30,
         phase="validate_default_branch",
-        heartbeat_context=heartbeat_context,
     )
 
     root = settings.projects_root.resolve()
@@ -131,8 +126,7 @@ async def _ensure_repository(
                 ],
                 timeout=1800,
                 phase="cloning_repository",
-                heartbeat_context=heartbeat_context,
-            )
+                    )
         except GitCommandError as exc:
             raise RuntimeError(
                 "Unable to clone the GitHub repository. It may be private; configure a GitHub App installation-token broker."
@@ -142,8 +136,7 @@ async def _ensure_repository(
             ["remote", "get-url", "origin"],
             repo_path,
             phase="checking_repository_origin",
-            heartbeat_context=heartbeat_context,
-        )
+            )
         normalize = lambda value: value.rstrip("/").removesuffix(".git").lower()
         if normalize(remote) != normalize(repository_url):
             raise ValueError("The existing project clone has a different origin URL.")
@@ -152,8 +145,7 @@ async def _ensure_repository(
             repo_path,
             timeout=900,
             phase="fetching_repository",
-            heartbeat_context=heartbeat_context,
-        )
+            )
 
     base_commit = requested_base or payload.get("base_commit")
     if base_commit:
@@ -166,50 +158,26 @@ async def _ensure_repository(
                 repo_path,
                 timeout=30,
                 phase="checking_base_commit",
-                heartbeat_context=heartbeat_context,
-            )
+                    )
         except GitCommandError:
             await _run_git_async(
                 ["fetch", "origin", base_commit],
                 repo_path,
                 timeout=900,
                 phase="fetching_base_commit",
-                heartbeat_context=heartbeat_context,
-            )
+                    )
             base_commit = await _run_git_async(
                 ["rev-parse", "FETCH_HEAD"],
                 repo_path,
                 phase="resolving_base_commit",
-                heartbeat_context=heartbeat_context,
-            )
+                    )
     else:
         base_commit = await _run_git_async(
             ["rev-parse", "origin/" + default_branch],
             repo_path,
             phase="resolving_default_branch",
-            heartbeat_context=heartbeat_context,
-        )
+            )
     return repo_path, str(base_commit)
-
-
-async def _await_with_heartbeats(
-    awaitable: Any,
-    heartbeat_context: dict[str, Any],
-    phase: str,
-) -> Any:
-    task = asyncio.create_task(awaitable)
-    try:
-        while not task.done():
-            activity.heartbeat({**heartbeat_context, "phase": phase})
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=15.0)
-            except asyncio.TimeoutError:
-                continue
-        return await task
-    except asyncio.CancelledError:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
-        raise
 
 
 class OpenHandsClient:
@@ -356,159 +324,6 @@ async def _report_event(task_id: str, event_type: str, payload: dict[str, Any]) 
         response.raise_for_status()
 
 
-@activity.defn(name="execute_coding_task")
-async def execute_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
-    task_id = str(payload["task_id"])
-    project_slug = str(payload["project_slug"])
-    client: OpenHandsClient | None = None
-    conversation_id: str | None = None
-    heartbeat_details = activity.info().heartbeat_details
-    prior = heartbeat_details[0] if heartbeat_details and isinstance(heartbeat_details[0], dict) else {}
-    heartbeat_context = {
-        key: prior[key]
-        for key in ("conversation_id", "base_commit")
-        if prior.get(key)
-    }
-    try:
-        activity.heartbeat({**heartbeat_context, "phase": "preparing_repository"})
-        await _report_event(
-            task_id,
-            "task.started",
-            {"project_slug": project_slug, "workflow": "temporal"},
-        )
-        await _report_event(
-            task_id,
-            "task.progress",
-            {"phase": "preparing_repository", "project_slug": project_slug},
-        )
-
-        requested_base = str(prior["base_commit"]) if prior.get("base_commit") else None
-        repo_path, base_commit = await _ensure_repository(payload, requested_base, heartbeat_context)
-        heartbeat_context["base_commit"] = base_commit
-        client = OpenHandsClient()
-
-        conversation_id = prior.get("conversation_id")
-        status_value = ""
-        if conversation_id:
-            try:
-                info = await client.get_conversation(str(conversation_id))
-                status_value = str(info.get("execution_status") or "").lower()
-            except httpx.HTTPStatusError as exc:
-                if exc.response.status_code != 404:
-                    raise
-                conversation_id = None
-
-        if not conversation_id:
-            conversation_id = await _await_with_heartbeats(
-                client.start_conversation(payload, repo_path, base_commit),
-                heartbeat_context,
-                "creating_openhands_conversation",
-            )
-            heartbeat_context["conversation_id"] = conversation_id
-            activity.heartbeat({**heartbeat_context, "phase": "conversation_created"})
-            await _report_event(
-                task_id,
-                "task.progress",
-                {
-                    "phase": "conversation_created",
-                    "conversation_id": conversation_id,
-                    "base_commit": base_commit,
-                },
-            )
-            status_value = "idle"
-
-        if status_value in {"idle", "paused"}:
-            await _await_with_heartbeats(
-                client.run_conversation(str(conversation_id)),
-                heartbeat_context,
-                "starting_openhands_conversation",
-            )
-
-        while True:
-            info = await client.get_conversation(str(conversation_id))
-            status_value = str(info.get("execution_status") or "").lower()
-            activity.heartbeat(
-                {
-                    **heartbeat_context,
-                    "phase": "agent_" + (status_value or "unknown"),
-                    "conversation_id": str(conversation_id),
-                    "base_commit": base_commit,
-                }
-            )
-            if status_value in {"finished", "error", "stuck"}:
-                break
-            if status_value == "waiting_for_confirmation":
-                await _report_event(
-                    task_id,
-                    "task.awaiting_approval",
-                    {"conversation_id": str(conversation_id)},
-                )
-                raise RuntimeError(
-                    "OpenHands requested confirmation, but the approval bridge is not enabled yet."
-                )
-            await asyncio.sleep(get_settings().poll_interval_seconds)
-
-        final_text = await client.final_response(str(conversation_id))
-        if status_value != "finished":
-            raise RuntimeError(
-                "OpenHands ended with execution status "
-                + status_value
-                + ". Final response: "
-                + final_text[:1200]
-            )
-
-        diff = await client.git_diff(str(conversation_id))
-        changes = await client.git_changes(str(conversation_id))
-        settings = get_settings()
-        artifact_dir = settings.artifacts_root / project_slug
-        artifact_dir.mkdir(parents=True, exist_ok=True)
-        artifact_path = artifact_dir / (task_id + ".json")
-        artifact = {
-            "task_id": task_id,
-            "project_slug": project_slug,
-            "repository_url": payload["repository_url"],
-            "base_commit": base_commit,
-            "conversation_id": str(conversation_id),
-            "final_response": final_text,
-            "git_diff": diff,
-            "git_changes": changes,
-        }
-        await asyncio.to_thread(
-            artifact_path.write_text,
-            json.dumps(artifact, indent=2, ensure_ascii=False, default=str),
-            "utf-8",
-        )
-
-        result = {
-            "summary": final_text[:8000],
-            "conversation_id": str(conversation_id),
-            "base_commit": base_commit,
-            "artifact_path": str(artifact_path),
-            "changed_files": len(changes),
-            "status": "finished",
-            "push_performed": False,
-            "merge_performed": False,
-        }
-        await _report_event(task_id, "task.completed", result)
-        return result
-    except asyncio.CancelledError:
-        if client and conversation_id:
-            try:
-                await client.interrupt_conversation(str(conversation_id))
-            except Exception:
-                pass
-        try:
-            await _report_event(
-                task_id,
-                "task.cancelled",
-                {"conversation_id": str(conversation_id) if conversation_id else None},
-            )
-        except Exception:
-            pass
-        raise
-
-
-@activity.defn(name="report_task_cancelled")
 async def report_task_cancelled(payload: dict[str, Any]) -> None:
     await _report_event(
         str(payload["task_id"]),
@@ -517,7 +332,6 @@ async def report_task_cancelled(payload: dict[str, Any]) -> None:
     )
 
 
-@activity.defn(name="report_task_failed")
 async def report_task_failed(payload: dict[str, Any]) -> None:
     await _report_event(
         str(payload["task_id"]),

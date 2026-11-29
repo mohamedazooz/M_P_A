@@ -1,76 +1,63 @@
-import asyncio
 import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from dbos import DBOS, SetWorkflowID
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
-from temporalio.client import Client
-from temporalio.worker import Worker
 
-from .activities import execute_coding_task, report_task_cancelled, report_task_failed
 from .config import get_settings
-from .workflows import MpaTaskWorkflow
+from .workflows import run_coding_task
 
 
-class StartWorkflowRequest(BaseModel):
+class StartJobRequest(BaseModel):
     workflow_id: str = Field(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")
     payload: dict[str, Any]
 
 
-class CancelWorkflowRequest(BaseModel):
+class CancelJobRequest(BaseModel):
     workflow_id: str = Field(min_length=1, max_length=160, pattern=r"^[A-Za-z0-9_-]+$")
 
 
-class TemporalRuntime:
-    def __init__(self) -> None:
-        self.client: Client | None = None
-        self.lock = asyncio.Lock()
-        self.worker_task: asyncio.Task | None = None
-
-    async def get_client(self) -> Client:
-        async with self.lock:
-            if self.client is None:
-                settings = get_settings()
-                api_key = settings.temporal_api_key.get_secret_value()
-                self.client = await Client.connect(
-                    settings.temporal_address,
-                    namespace=settings.temporal_namespace,
-                    api_key=api_key or None,
-                )
-            return self.client
-
-    async def run_worker(self) -> None:
-        settings = get_settings()
-        while True:
-            try:
-                client = await self.get_client()
-                worker = Worker(
-                    client,
-                    task_queue=settings.temporal_task_queue,
-                    workflows=[MpaTaskWorkflow],
-                    activities=[
-                        execute_coding_task,
-                        report_task_failed,
-                        report_task_cancelled,
-                    ],
-                    max_concurrent_activities=1,
-                    max_concurrent_workflow_tasks=10,
-                )
-                await worker.run()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                async with self.lock:
-                    self.client = None
-                await asyncio.sleep(5)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    system_database_url = settings.dbos_system_database_url.get_secret_value()
+    if not system_database_url:
+        raise RuntimeError("MPA_DBOS_SYSTEM_DATABASE_URL is required.")
+    DBOS(
+        config={
+            "name": "mpa-task-worker",
+            "application_version": settings.dbos_application_version,
+            "executor_id": "mpa-task-worker",
+            "system_database_url": system_database_url,
+            "dbos_system_schema": settings.dbos_system_schema,
+            "max_executor_threads": 2,
+            "sys_db_pool_size": 4,
+            "sys_db_polling_concurrency": 2,
+            "log_level": "INFO",
+        }
+    )
+    DBOS.launch()
+    await DBOS.register_queue_async(
+        "mpa-coding-tasks",
+        global_concurrency=settings.worker_concurrency,
+        worker_concurrency=settings.worker_concurrency,
+        polling_interval_sec=1.0,
+    )
+    app.state.dbos_ready = True
+    try:
+        yield
+    finally:
+        app.state.dbos_ready = False
+        DBOS.destroy(workflow_completion_timeout_sec=10)
 
 
-runtime = TemporalRuntime()
+app = FastAPI(title="M_P_A Durable Task Dispatcher", version="0.3.0", lifespan=lifespan)
 
 
 async def require_service_token(
-    authorization: Annotated[str | None, Header(default=None)],
+    authorization: Annotated[str | None, Header()] = None,
 ) -> str:
     configured = get_settings().api_token.get_secret_value()
     scheme, separator, supplied = (authorization or "").partition(" ")
@@ -81,77 +68,46 @@ async def require_service_token(
         or not secrets.compare_digest(supplied, configured)
     ):
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=401,
             detail="Missing or invalid service token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     return "service"
 
 
-@asynccontextmanager
-async def lifespan(_app: FastAPI):
-    runtime.worker_task = asyncio.create_task(runtime.run_worker())
-    yield
-    if runtime.worker_task:
-        runtime.worker_task.cancel()
-        try:
-            await runtime.worker_task
-        except asyncio.CancelledError:
-            pass
-
-
-app = FastAPI(
-    title="M_P_A Task Dispatcher",
-    version="0.1.0",
-    lifespan=lifespan,
-)
-
-
 @app.get("/healthz")
-async def healthz() -> dict[str, str | bool]:
-    return {
-        "status": "ok",
-        "temporal_connected": runtime.client is not None,
-        "worker_running": runtime.worker_task is not None and not runtime.worker_task.done(),
-    }
+async def healthz():
+    if not getattr(app.state, "dbos_ready", False):
+        raise HTTPException(status_code=503, detail="DBOS runtime is not ready")
+    return {"status": "ok", "durable_engine": "dbos", "storage": "postgresql"}
 
 
-@app.post("/internal/workflows/start")
-async def start_workflow(
-    payload: StartWorkflowRequest,
+@app.post("/internal/jobs/start")
+async def start_job(
+    request: StartJobRequest,
     _identity: Annotated[str, Depends(require_service_token)],
-) -> dict[str, str]:
+):
     try:
-        client = await runtime.get_client()
-        settings = get_settings()
-        await client.start_workflow(
-            MpaTaskWorkflow.run,
-            payload.payload,
-            id=payload.workflow_id,
-            task_queue=settings.temporal_task_queue,
-        )
-        return {"workflow_id": payload.workflow_id, "status": "started"}
+        with SetWorkflowID(request.workflow_id):
+            await DBOS.enqueue_workflow_async(
+                "mpa-coding-tasks", run_coding_task, request.payload
+            )
+        return {"workflow_id": request.workflow_id, "status": "queued"}
     except Exception as exc:
-        if exc.__class__.__name__ == "WorkflowAlreadyStartedError":
-            return {"workflow_id": payload.workflow_id, "status": "already_started"}
         raise HTTPException(
-            status_code=503,
-            detail="Temporal did not accept the workflow",
+            status_code=503, detail="DBOS did not accept the workflow"
         ) from exc
 
 
-@app.post("/internal/workflows/cancel")
-async def cancel_workflow(
-    payload: CancelWorkflowRequest,
+@app.post("/internal/jobs/cancel")
+async def cancel_job(
+    request: CancelJobRequest,
     _identity: Annotated[str, Depends(require_service_token)],
-) -> dict[str, str]:
+):
     try:
-        client = await runtime.get_client()
-        handle = client.get_workflow_handle(payload.workflow_id)
-        await handle.cancel()
+        await DBOS.cancel_workflow_async(request.workflow_id)
     except Exception as exc:
         raise HTTPException(
-            status_code=503,
-            detail="Temporal could not cancel the workflow",
+            status_code=503, detail="DBOS could not cancel the workflow"
         ) from exc
-    return {"workflow_id": payload.workflow_id, "status": "cancel_requested"}
+    return {"workflow_id": request.workflow_id, "status": "cancel_requested"}

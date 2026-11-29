@@ -19,7 +19,7 @@ RUN set -eux; \
 WORKDIR /app
 COPY services/task-worker/pyproject.toml ./
 COPY services/task-worker/src ./src
-RUN pip install --no-cache-dir .
+RUN python -m pip install --no-cache-dir --retries 10 --timeout 60 --index-url https://pypi.org/simple .
 
 EXPOSE 8091
 CMD ["uvicorn", "mpa_task_worker.service:app", "--host", "0.0.0.0", "--port", "8091"]

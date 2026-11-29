@@ -1,12 +1,10 @@
-# Local/dev orchestration. Run from WSL2 so shared bind-mount paths are visible to the Docker daemon.
-# Assistant stack: docker compose -f infra/compose.yaml --env-file .env --profile assistant up -d --build
-# Local Temporal dev server: add --profile temporal-dev. Production should use an external Temporal endpoint.
+# Local stack. DBOS uses PostgreSQL for durable workflows; no Temporal Cloud, Redis, or payment card.
 services:
   research-egress-proxy:
     build:
-      context: ../../intiligence-mcp/deploy/egress-proxy
+      context: ./egress-proxy
     container_name: mpa-research-egress-proxy
-    profiles: ["assistant"]
+    profiles: ["assistant", "evidence"]
     restart: unless-stopped
     read_only: true
     user: "13:13"
@@ -20,22 +18,22 @@ services:
       - /tmp:uid=13,gid=13,mode=1777
     networks:
       research_internal:
-        ipv4_address: 172.30.0.2
+        ipv4_address: 172.28.0.2
       research_egress: {}
     healthcheck:
       test: ["CMD-SHELL", "squidclient -h 127.0.0.1 -p 3128 mgr:info >/dev/null 2>&1 || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 3
-    cpus: 0.15
-    mem_limit: 128m
+    cpus: 0.10
+    mem_limit: 96m
 
   intiligence-mcp:
     build:
       context: ../../intiligence-mcp
-      dockerfile: Dockerfile
+      dockerfile: ../platform/infra/intiligence.Dockerfile
     container_name: mpa-intiligence-mcp
-    profiles: ["assistant"]
+    profiles: ["evidence"]
     restart: unless-stopped
     init: true
     read_only: true
@@ -44,8 +42,8 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 96
-    mem_limit: 384m
-    cpus: 0.30
+    mem_limit: 256m
+    cpus: 0.15
     tmpfs:
       - /tmp:uid=10001,gid=10001,mode=1777
     environment:
@@ -85,8 +83,8 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
     pids_limit: 128
-    mem_limit: 512m
-    cpus: 0.25
+    mem_limit: 384m
+    cpus: 0.20
     tmpfs:
       - /tmp:mode=1777
       - /home/node/.cache:mode=0755
@@ -131,8 +129,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    cpus: 0.25
-    mem_limit: 512m
+    cpus: 0.20
+    mem_limit: 384m
 
   control-plane:
     build:
@@ -182,6 +180,8 @@ services:
     depends_on:
       control-plane:
         condition: service_healthy
+    networks:
+      - default
     expose:
       - "8092"
     healthcheck:
@@ -205,16 +205,19 @@ services:
       API_SERVER_PORT: "8642"
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       GATEWAY_ALLOW_ALL_USERS: "false"
+      HTTP_PROXY: "http://research-egress-proxy:3128"
+      HTTPS_PROXY: "http://research-egress-proxy:3128"
+      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres"
     volumes:
       - hermes_data:/opt/data
       - ./hermes/config.yaml:/opt/data/.hermes/config.yaml:ro
+      - ./hermes/skills:/opt/mpa-skills:ro
     depends_on:
       mcp-bridge:
-        condition: service_healthy
-      intiligence-mcp:
         condition: service_healthy
       playwright-mcp:
         condition: service_healthy
@@ -224,8 +227,8 @@ services:
     networks:
       - default
       - research_internal
-    cpus: 0.40
-    mem_limit: 768m
+    cpus: 0.35
+    mem_limit: 512m
 
   openhands:
     build:
@@ -247,7 +250,7 @@ services:
       SESSION_API_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
       OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:?Set OPENHANDS_SECRET_KEY in .env}
       OH_CONVERSATION_RUNTIME: "docker"
-      OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-1g}
+      OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-768m}
       OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
       OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
       OH_ENABLE_BROWSER: "false"
@@ -255,7 +258,7 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - openhands_data:/opt/openhands/workspace
-      - ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}:${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
+      - ${MPA_PROJECTS_HOST_ROOT:?Set MPA_PROJECTS_HOST_ROOT in .env}:/workspace/projects
     expose:
       - "8000"
     security_opt:
@@ -273,10 +276,10 @@ services:
     environment:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
-      MPA_TEMPORAL_ADDRESS: ${MPA_TEMPORAL_ADDRESS:-temporal:7233}
-      MPA_TEMPORAL_NAMESPACE: ${MPA_TEMPORAL_NAMESPACE:-default}
-      MPA_TEMPORAL_API_KEY: ${MPA_TEMPORAL_API_KEY:-}
-      MPA_TEMPORAL_TASK_QUEUE: ${MPA_TEMPORAL_TASK_QUEUE:-mpa-agent-tasks}
+      MPA_DBOS_SYSTEM_DATABASE_URL: ${MPA_DBOS_SYSTEM_DATABASE_URL:?Set MPA_DBOS_SYSTEM_DATABASE_URL in .env}
+      MPA_DBOS_SYSTEM_SCHEMA: dbos
+      MPA_DBOS_APPLICATION_VERSION: "0.3.0"
+      MPA_WORKER_CONCURRENCY: "1"
       MPA_PROJECTS_ROOT: ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
       MPA_ARTIFACTS_ROOT: ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
@@ -285,11 +288,13 @@ services:
       OPENHANDS_LLM_API_KEY: ${OPENHANDS_LLM_API_KEY:-}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
     depends_on:
+      postgres:
+        condition: service_healthy
       openhands:
         condition: service_started
     volumes:
-      - ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}:${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
-      - ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}:${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
+      - ${MPA_PROJECTS_HOST_ROOT:?Set MPA_PROJECTS_HOST_ROOT in .env}:/workspace/projects
+      - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts
     expose:
       - "8091"
     healthcheck:
@@ -312,33 +317,19 @@ services:
         condition: service_healthy
     ports:
       - "127.0.0.1:8081:80"
-    cpus: 0.10
-    mem_limit: 128m
-
-  temporal:
-    image: temporalio/temporal:latest
-    container_name: mpa-temporal-dev
-    profiles: ["temporal-dev"]
-    command: ["server", "start-dev", "--ip", "0.0.0.0", "--db-filename", "/var/lib/temporal/temporal.db"]
-    ports:
-      - "127.0.0.1:7233:7233"
-      - "127.0.0.1:8233:8233"
-    volumes:
-      - temporal_dev_data:/var/lib/temporal
-    cpus: 0.25
-    mem_limit: 512m
+    cpus: 0.05
+    mem_limit: 96m
 
 networks:
   research_internal:
     internal: true
     ipam:
       config:
-        - subnet: 172.30.0.0/24
+        - subnet: 172.28.0.0/24
   research_egress: {}
 
 volumes:
   mpa_postgres_data:
   hermes_data:
   openhands_data:
-  temporal_dev_data:
   intiligence_data:

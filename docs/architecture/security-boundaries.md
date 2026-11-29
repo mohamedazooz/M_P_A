@@ -6,7 +6,7 @@
 2. **Hermes runtime** — primary assistant; can reason and call only configured tools.
 3. **Control Plane** — owner authentication, project/task API, Realtime credential broker, and task-event system of record.
 4. **M_P_A MCP Bridge** — narrow authenticated tool surface for Hermes; does not expose arbitrary HTTP, shell, filesystem, GitHub writes, or the Control Plane service token.
-5. **Temporal Task Worker** — durable workflow dispatcher and coding activity; has the service token and OpenHands client credential but no Docker socket.
+5. **DBOS Task Worker** — durable workflow dispatcher and coding activity; has the service token and OpenHands client credential but no Docker socket.
 6. **OpenHands Agent Server** — trusted Docker orchestrator; the only service with the Docker socket.
 7. **OpenHands conversation container** — isolated coding process with bounded CPU, memory, and PID count; no Docker socket or GitHub credential.
 8. **External providers** — model APIs, GitHub, research sources, and MCP services.
@@ -34,12 +34,12 @@
 - GitHub App installation-token issuance, branch/PR creation, merge approvals, and deployment approvals are not implemented.
 - The agent container's outbound network policy and per-task disk quota still need enforcement and tests.
 - Full tool-call audit records, approval records, and centralized secret redaction need additional work.
-- Temporal Cloud API-key authentication is supported by the worker; connectivity has not yet been validated against a live managed namespace.
+- Durable workflow state is stored in the local PostgreSQL database under the dedicated dbos schema. No DBOS Cloud or Conductor account is required.
 - OpenHands server and conversation images need immutable version/digest pinning before production.
 - PostgreSQL backup/restore and schema migration automation need to be validated.
 
 ## Recovery and cleanup
 
-Temporal records workflow history and the coding activity heartbeats while OpenHands runs. The activity stores its conversation ID in heartbeat details so a retry can resume polling the existing conversation. Task results are written to the shared artifact directory before the completed event is sent.
+DBOS records workflow history and the coding activity heartbeats while OpenHands runs. The activity stores its conversation ID in heartbeat details so a retry can resume polling the existing conversation. Task results are written to the shared artifact directory before the completed event is sent.
 
 A production janitor still needs to reconcile orphaned OpenHands conversations, stale worktrees, and expired artifacts. Cleanup must never remove a workspace while its task is active.

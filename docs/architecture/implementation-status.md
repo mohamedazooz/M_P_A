@@ -1,50 +1,57 @@
-# Implementation Status — 2026-11-28
+# M_P_A implementation status
 
-## Workspace
+Updated: 2026-11-29
 
-- Product repository: platform → mohamedazooz/M_P_A
-- Active branch: feat/hermes-agent-foundation
-- Base commit: 8ff7d01
-- Upstream clones are separate sibling repositories and were verified clean at the last inventory.
-- No upstream clone has been modified or committed into the product repository.
+## Implemented
 
-## Integrated in the product repository
+- FastAPI Control Plane with owner authentication, CSRF protection, project registry, durable task APIs, task event streaming, and Realtime client-secret broker.
+- PostgreSQL project-scoped memory and task/event persistence.
+- Authenticated M_P_A MCP Bridge exposing seven project, memory, and coding-task tools.
+- Hermes Agent configured as the primary personal agent with the M_P_A bridge, Exa MCP, Firecrawl MCP, Playwright MCP, and optional Intiligence evidence service.
+- Exa and Firecrawl connected as independent hosted MCP providers; web research does not depend on Intiligence.
+- Restricted Squid egress proxy with private/special-use destination blocking. M_P_A research network moved to 172.28.0.0/24 to avoid collision with an existing local Intiligence Docker network.
+- DBOS durable workflows and queues backed by the existing PostgreSQL database; OpenHands executes coding tasks in isolated worktrees with one active worker as the default small-host limit.
+- WebRTC Realtime voice credential broker using ephemeral client secrets; permanent provider key remains server-side.
+- HTML5 web UI with text chat, Realtime voice, streamed task/run events, and interactive SVG 2D architecture map.
+- Hermes terminal run results are forwarded into the active Realtime conversation for spoken follow-up.
+- Research, crawling, coding, and test/release Hermes skills plus operating and research runbooks.
 
-- Control Plane owner/session auth and service-token auth.
-- PostgreSQL project, task, idempotency, and task-event schema.
-- Project registration and task lifecycle API.
-- Idempotent task dispatch HTTP client.
-- Temporal Task Worker service with workflow, heartbeat, retry, cancellation path, and OpenHands activity.
-- OpenHands Agent Server Compose service with Docker runtime and resource limits.
-- Hermes MCP bridge with a dedicated token and a narrow task-management tool set.
-- Hermes config wiring for the MCP bridge.
-- WebRTC Realtime credential broker and voice tools for project discovery and durable coding tasks.
-- Web UI task-event SSE panel.
-- Initial project seeds: mpa, solana-hft.
+## Local verification — 2026-11-29
+
+- Web TypeScript check and Vite 8.4.0 production build: passed.
+- npm audit: 0 vulnerabilities.
+- Control Plane tests: 8 passed.
+- Hermes MCP Bridge tests: 4 passed.
+- Task Worker tests: 1 passed.
+- Python compileall: passed.
+- Hermes MCP configuration YAML: parsed; Exa, Firecrawl, Playwright configured; Intiligence disabled by default.
+- Exa MCP: tool discovery and real web search passed from the host and from a container on the exact Hermes research network.
+- Firecrawl MCP: tool discovery, real web search, and a three-page bounded same-host crawl of official OpenAI documentation passed from the host and through the Hermes research proxy.
+- Research egress proxy: public HTTPS returned 200; private cloud metadata destination blocked with HTTP 403.
+- Web UI container: HTTP 200 and expected HTML application root.
+- Control Plane, MCP Bridge, Task Worker, Web UI, egress proxy, and optional Intiligence images: built successfully.
+- Control Plane, MCP Bridge, and Task Worker image import smoke tests: passed; seven MCP Bridge tools registered.
+- Docker Compose configuration: passed using .env.example without reading or creating local secrets.
 
 ## Not yet validated end-to-end
 
-- Docker image build for the OpenHands Agent Server from the local SDK clone.
-- Temporal worker connection and workflow execution.
-- OpenHands conversation creation, worktree mounting, and diff retrieval.
-- Hermes MCP discovery and task creation through the live gateway.
-- Realtime WebRTC session and voice-triggered task lifecycle.
-- PostgreSQL initialization against a fresh volume.
-- Control Plane and Task Worker integration tests.
-- Docker Compose validation on the target WSL2/Docker Engine version.
+- Full assistant Compose startup and Hermes runtime discovery of all remote MCP tools.
+- Owner login, project selection, memory isolation, and session restoration against a running stack.
+- Live full-duplex Realtime call, audio interruption, tool handoff, and spoken Hermes completion.
+- Actual Hermes LLM inference with the user's provider credentials.
+- DBOS runtime and PostgreSQL schema are live and healthy; full OpenHands coding-task, artifact, cancellation, and restart-recovery tests remain pending.
+- Telegram identity and allowlist with a real bot token.
+- Browser-level end-to-end tests against the authenticated, running stack.
 
 ## Known implementation gaps
 
-- Private GitHub repository access via GitHub App.
-- Approval/resume bridge for OpenHands confirmation states.
+- OpenHands confirmation approval/resume API and UI; the worker fails closed rather than approving automatically.
+- Private GitHub repository access via a GitHub App installation-token broker.
 - GitHub branch/PR broker and separate merge approval.
-- Intiligence MCP integration.
-- Docker MCP Gateway and Playwright MCP runtime/policy wiring.
-- Project-scoped memory and evidence retrieval.
-- Telegram identity linking to the M_P_A owner session.
-- Live Temporal Cloud connectivity test against a managed namespace.
-- Egress controls, disk quotas, artifact janitor, and production backup/restore drills.
+- Live Playwright runtime discovery and browser action tests.
+- DBOS/PostgreSQL crash-recovery and backup/restore drills.
+- Disk quotas, artifact janitor, and production observability/alerting.
 
 ## Safety
 
-No .env file was created. No API keys, passwords, wallet keys, SSH keys, or browser profiles were inspected or copied. The worker does not push or merge. No PR has been opened and no merge has occurred.
+No local .env file was created or inspected. No API keys, passwords, wallet keys, SSH keys, or browser profiles were read or copied. The worker does not push or merge. PR #1 remains open and unmerged; no merge or deployment has occurred.
