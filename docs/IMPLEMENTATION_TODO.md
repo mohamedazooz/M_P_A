@@ -39,6 +39,8 @@ Updated: 2026-11-29
 - [x] Add scripts/smoke_scraping.py: direct httpx scrape plus Firecrawl MCP scrape probe for validating the scraping runtime against a given URL.
 - [x] Add infra/compose.hardened.yaml: an opt-in docker-socket-proxy overlay that removes the direct /var/run/docker.sock mount from the openhands agent server (OpenHands issue #14902) and routes it through DOCKER_HOST=tcp://docker-socket-proxy:2375.
 - [x] Write docs/PROJECT_AND_TASK_MANAGEMENT.md: durable-queue management, DBOS fork_workflow recovery, Langfuse follow-up loops, TASKS.md pattern, Telegram chat discipline, and the morning review routine.
+- [x] Add scripts/check_env.py: validate a local .env against the compose file per profile (required vars, quote/whitespace value sanity, argon2 hash format) without printing secrets.
+- [x] Validate the owner .env against the assistant and observability profiles: corrected the quoted owner password hash and a trailing-space base URL, generated LANGFUSE_NEXTAUTH_SECRET and LANGFUSE_SALT_ENCRYPTION_KEY, and confirmed the argon2 hash parses; only the vps-profile variables (MPA_DOMAIN, MPA_BACKUPS_HOST_ROOT) remain unset until VPS deployment.
 
 ## Remaining end-to-end checks
 
