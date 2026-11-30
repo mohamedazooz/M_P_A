@@ -10,6 +10,7 @@ from .activities import (
     _ensure_repository,
     _report_event,
     publish_task_pull_request,
+    run_repository_test_suite,
 )
 from .config import get_settings
 
@@ -100,6 +101,11 @@ async def collect_and_persist_artifact(
     }
 
 
+@DBOS.step(timeout_seconds=7200)
+async def run_repository_tests(repo_path: str) -> dict[str, Any]:
+    return await run_repository_test_suite(repo_path)
+
+
 @DBOS.step(
     timeout_seconds=900,
     retries_allowed=True,
@@ -157,6 +163,26 @@ async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
                 + final_status
                 + ". Final response: "
                 + str(result.get("summary") or "")[:1200]
+            )
+        tests = await run_repository_tests(repo_path)
+        result["tests"] = {
+            key: value for key, value in tests.items() if key != "output_tail"
+        }
+        if tests["status"] == "failed":
+            await report_event(
+                task_id,
+                "task.tests_failed",
+                {"reason": "Repository tests failed in the task worktree."},
+            )
+            raise RuntimeError(
+                "Repository tests failed; refusing to publish a pull request. "
+                + str(tests.get("output_tail") or "")[:1200]
+            )
+        if tests["status"] == "passed":
+            await report_event(
+                task_id,
+                "task.tests_passed",
+                {"command": tests.get("command", "")},
             )
         pull_request = await publish_github_pull_request(
             payload,

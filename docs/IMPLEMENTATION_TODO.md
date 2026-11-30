@@ -30,6 +30,10 @@ Updated: 2026-11-29
 - [x] Import the final Control Plane, MCP Bridge, and task-worker images; verify all seven M_P_A MCP Bridge tools are registered.
 - [x] Final local validation: web production build passed, npm audit reported 0 vulnerabilities, 4 MCP Bridge tests passed, 8 Control Plane tests passed, 1 Task Worker test passed, Python compileall passed, Compose config validated, and the Exa/Firecrawl smoke test passed.
 
+- [x] Add a mandatory PR test gate: MPA_TEST_COMMAND runs in the task worktree before pull-request publication; a failing test refuses the PR and fails the task closed.
+- [x] Add the full-pipeline-planner Hermes skill for one-prompt research, measurable decomposition, durable sequential execution, and claim-by-claim verification.
+- [x] Add the factory-personas skill with Roo Code custom-mode definitions for five least-privilege software-factory personas.
+
 ## Remaining end-to-end checks
 
 - [ ] Start the assistant stack and verify Hermes itself discovers Exa, Firecrawl, Playwright, and M_P_A Bridge tools at runtime.
@@ -40,6 +44,8 @@ Updated: 2026-11-29
 - [ ] Verify Telegram gateway with an actual bot token and an explicit allowlist.
 - [ ] Verify Langfuse traces appear for Hermes LLM calls and MCP tool calls with the self-hosted observability profile.
 - [ ] Verify the vps profile on a real host: Caddy TLS issuance, web/control-plane routing, and a first db-backup dump plus restore drill.
+- [ ] Configure MPA_TEST_COMMAND per project toolchain and verify a failing test genuinely blocks pull-request publication.
+- [ ] Verify the full-pipeline-planner skill end to end: one prompt to researched subtasks, persisted plan, sequential PRs, and verified reports.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
 ## External prerequisites / blockers
