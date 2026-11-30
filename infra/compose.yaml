@@ -211,10 +211,13 @@ services:
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
-      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres"
+      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse"
     volumes:
       - hermes_data:/opt/data
       - ./hermes/config.yaml:/opt/data/.hermes/config.yaml:ro
@@ -285,6 +288,8 @@ services:
       MPA_WORKER_CONCURRENCY: "1"
       MPA_PROJECTS_ROOT: ${MPA_PROJECTS_ROOT:?Set MPA_PROJECTS_ROOT in .env}
       MPA_ARTIFACTS_ROOT: ${MPA_ARTIFACTS_ROOT:?Set MPA_ARTIFACTS_ROOT in .env}
+      MPA_TEST_COMMAND: ${MPA_TEST_COMMAND:-}
+      MPA_TEST_TIMEOUT_SECONDS: ${MPA_TEST_TIMEOUT_SECONDS:-900}
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       OPENHANDS_AGENT_SERVER_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
       OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openrouter/particle-ai/particle-1:free}
@@ -329,6 +334,80 @@ services:
     cpus: 0.05
     mem_limit: 96m
 
+  langfuse:
+    image: langfuse/langfuse:2
+    container_name: mpa-langfuse
+    profiles: ["observability"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://mpa:${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}@postgres:5432/langfuse
+      NEXTAUTH_URL: http://langfuse:3000
+      NEXTAUTH_SECRET: ${LANGFUSE_NEXTAUTH_SECRET:?Set LANGFUSE_NEXTAUTH_SECRET in .env}
+      SALT_ENCRYPTION_KEY: ${LANGFUSE_SALT_ENCRYPTION_KEY:?Set LANGFUSE_SALT_ENCRYPTION_KEY in .env}
+      TELEMETRY_ENABLED: "false"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3080:3000"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/public/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 6
+    cpus: 0.30
+    mem_limit: 768m
+
+  db-backup:
+    image: pgvector/pgvector:pg17
+    container_name: mpa-db-backup
+    profiles: ["vps"]
+    restart: unless-stopped
+    environment:
+      PGPASSWORD: ${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        while true; do
+          ts="$$(date +%Y%m%d-%H%M%S)"
+          if pg_dump -h postgres -U mpa -d mpa -Fc -f "/backups/mpa-$${ts}.dump"; then
+            echo "backup mpa-$${ts}.dump completed"
+          else
+            echo "backup mpa-$${ts}.dump FAILED"
+          fi
+          find /backups -name 'mpa-*.dump' -mtime +${MPA_BACKUP_RETENTION_DAYS:-14} -delete
+          sleep 86400
+        done
+    volumes:
+      - ${MPA_BACKUPS_HOST_ROOT:?Set MPA_BACKUPS_HOST_ROOT in .env}:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    cpus: 0.10
+    mem_limit: 128m
+
+  caddy:
+    image: caddy:2.10-alpine
+    container_name: mpa-caddy
+    profiles: ["vps"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      MPA_DOMAIN: ${MPA_DOMAIN:?Set MPA_DOMAIN in .env}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      web:
+        condition: service_started
+      control-plane:
+        condition: service_healthy
+    cpus: 0.10
+    mem_limit: 128m
+
 networks:
   research_internal:
     internal: true
@@ -342,3 +421,5 @@ volumes:
   hermes_data:
   openhands_data:
   intiligence_data:
+  caddy_data:
+  caddy_config:

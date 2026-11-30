@@ -114,6 +114,8 @@ input:focus, textarea:focus { border-color: #6f9bfa; box-shadow: 0 0 0 3px rgba(
 .status-pill.failed, .status-pill.dispatch_failed, .status-pill.event_stream_error { background: #4b2630; color: #ff9da6; }
 .status-pill.running, .status-pill.queued, .status-pill.streaming { background: #1d3557; color: #b6d1ff; }
 .status-pill.awaiting_approval, .status-pill.cancel_requested { background: #4a3a21; color: #ffd48c; }
+.status-pill.tests_passed { background: #153e35; color: #85e4bb; }
+.status-pill.tests_failed { background: #4b2630; color: #ff9da6; }
 .status-pill.cancelled, .status-pill.stopped { background: #303747; color: #c2ccdc; }
 .event-list { max-height: 300px; overflow: auto; }
 .event-row { padding: 10px 9px; border-top: 1px solid #1e2b40; display: grid; grid-template-columns: 74px 140px minmax(0, 1fr); gap: 10px; align-items: start; }

@@ -176,8 +176,19 @@ export default function App() {
             } else if (eventName === "task.started") setTaskStatus("running");
             else if (eventName === "task.awaiting_approval") setTaskStatus("awaiting_approval");
             else if (eventName === "task.cancel_requested") setTaskStatus("cancel_requested");
+            else if (eventName === "task.tests_passed") setTaskStatus("tests_passed");
+            else if (eventName === "task.tests_failed") setTaskStatus("tests_failed");
 
-            if (eventName === "task.pr_created") {
+            if (eventName === "task.tests_passed") {
+              addTranscript("system", "Test gate passed; publishing pull request.");
+            } else if (eventName === "task.tests_failed") {
+              try {
+                const parsed = JSON.parse(data);
+                addTranscript("system", "Test gate failed; no pull request was published. " + String(parsed.reason || ""));
+              } catch {
+                addTranscript("system", "Test gate failed; no pull request was published.");
+              }
+            } else if (eventName === "task.pr_created") {
               try {
                 const parsed = JSON.parse(data);
                 const url = String(parsed.url || "");

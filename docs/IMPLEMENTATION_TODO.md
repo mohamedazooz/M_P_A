@@ -30,6 +30,28 @@ Updated: 2026-11-29
 - [x] Import the final Control Plane, MCP Bridge, and task-worker images; verify all seven M_P_A MCP Bridge tools are registered.
 - [x] Final local validation: web production build passed, npm audit reported 0 vulnerabilities, 4 MCP Bridge tests passed, 8 Control Plane tests passed, 1 Task Worker test passed, Python compileall passed, Compose config validated, and the Exa/Firecrawl smoke test passed.
 
+- [x] Add a mandatory PR test gate: MPA_TEST_COMMAND runs in the task worktree before pull-request publication; a failing test refuses the PR and fails the task closed.
+- [x] Add the full-pipeline-planner Hermes skill for one-prompt research, measurable decomposition, durable sequential execution, and claim-by-claim verification.
+- [x] Add the factory-personas skill with Roo Code custom-mode definitions for five least-privilege software-factory personas.
+- [x] Surface task.tests_passed / task.tests_failed in the web UI status pill, transcript notices, and event stream; production build passed.
+- [x] Add a minimal ruff correctness baseline (E9/F63/F7/F82/F401) with a repo-root ruff.toml, auto-fix the two unused imports it found, and enforce it in CI as a lint job.
+- [x] Add scripts/mpa_client.py: a CLI SDK for the control plane (status, projects, create-project, task with --wait, tasks, task-events SSE, cancel, memory) usable from scripts or the Telegram dashboard.
+- [x] Add scripts/smoke_scraping.py: direct httpx scrape plus Firecrawl MCP scrape probe for validating the scraping runtime against a given URL.
+- [x] Add infra/compose.hardened.yaml: an opt-in docker-socket-proxy overlay that removes the direct /var/run/docker.sock mount from the openhands agent server (OpenHands issue #14902) and routes it through DOCKER_HOST=tcp://docker-socket-proxy:2375.
+- [x] Write docs/PROJECT_AND_TASK_MANAGEMENT.md: durable-queue management, DBOS fork_workflow recovery, Langfuse follow-up loops, TASKS.md pattern, Telegram chat discipline, and the morning review routine.
+- [x] Add scripts/check_env.py: validate a local .env against the compose file per profile (required vars, quote/whitespace value sanity, argon2 hash format) without printing secrets.
+- [x] Validate the owner .env against the assistant and observability profiles: corrected the quoted owner password hash and a trailing-space base URL, generated LANGFUSE_NEXTAUTH_SECRET and LANGFUSE_SALT_ENCRYPTION_KEY, and confirmed the argon2 hash parses; only the vps-profile variables (MPA_DOMAIN, MPA_BACKUPS_HOST_ROOT) remain unset until VPS deployment.
+- [x] Add list_coding_tasks to the M_P_A MCP Bridge so the master agent can see existing work before spawning sub-tasks; bridge tests 4 -> 6.
+- [x] Add the master-orchestrator Hermes skill: board inspection, decomposition with acceptance checks, self-contained per-persona sub-prompts, durable sub-task spawning, evidence-based monitoring, and memory-persisted plans.
+
+## Dashboard and sessions gaps (not yet built)
+
+- [ ] Web UI task list panel: GET /v1/tasks exists but the UI never renders a task board; add an active/recent tasks panel with status pills and per-task transcript drill-in.
+- [ ] Web UI sub-task visibility: parent plan -> spawned task IDs mapping (persisted via save_project_memory) is not rendered; add an orchestration view when master-orchestrator plans are present.
+- [ ] Multi-session support: the web UI has one transcript and one Hermes run context; requires a session entity in the control plane (list/create/switch/rename/archive), per-session run isolation, and a session sidebar in the UI.
+- [ ] Telegram dashboard: only the pinned-status probe pattern is documented; a real implementation needs a Telegram-side poller that renders task list, last events, and cancel buttons using the mpa_client SDK surface.
+- [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
+
 ## Remaining end-to-end checks
 
 - [ ] Start the assistant stack and verify Hermes itself discovers Exa, Firecrawl, Playwright, and M_P_A Bridge tools at runtime.
@@ -38,11 +60,19 @@ Updated: 2026-11-29
 - [ ] Verify Hermes LLM inference using the configured provider key.
 - [ ] Verify one real DBOS/PostgreSQL/OpenHands coding task, isolated worktree creation, test execution, artifacts, cancellation, and restart recovery.
 - [ ] Verify Telegram gateway with an actual bot token and an explicit allowlist.
+- [ ] Verify Langfuse traces appear for Hermes LLM calls and MCP tool calls with the self-hosted observability profile.
+- [ ] Verify the vps profile on a real host: Caddy TLS issuance, web/control-plane routing, and a first db-backup dump plus restore drill.
+- [ ] Configure MPA_TEST_COMMAND per project toolchain and verify a failing test genuinely blocks pull-request publication.
+- [ ] Verify the full-pipeline-planner skill end to end: one prompt to researched subtasks, persisted plan, sequential PRs, and verified reports.
+- [ ] Verify the hardened overlay on a real host: confirm the openhands agent server honors DOCKER_HOST through the socket proxy and enable the narrowest extra proxy permission if an API call is blocked.
+- [ ] Verify the scraping runtime end to end with scripts/smoke_scraping.py against a live URL, and the SDK against a running control plane via scripts/mpa_client.py.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
 ## External prerequisites / blockers
 
 - [ ] The local .env file is absent. Full-stack startup is intentionally blocked until the owner creates it from .env.example and sets distinct service secrets.
+- [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS to trusted user IDs.
+- [ ] Langfuse plugin installation inside the Hermes container requires the observability profile and project keys in the UI.
 - [ ] OPENAI_API_KEY is required for live Realtime voice and, when using OpenAI as the main model provider, Hermes reasoning.
 - [ ] OPENHANDS_LLM_API_KEY (or a separately configured supported provider) is required for actual OpenHands coding execution.
 - [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS.

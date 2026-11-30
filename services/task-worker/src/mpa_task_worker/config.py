@@ -44,6 +44,8 @@ class Settings(BaseSettings):
         default=None, validation_alias="GITHUB_APP_PRIVATE_KEY_PATH"
     )
     poll_interval_seconds: float = Field(default=2.0, ge=1.0, le=10.0)
+    test_command: str = ""
+    test_timeout_seconds: int = Field(default=900, ge=30, le=7200)
 
 
 @lru_cache

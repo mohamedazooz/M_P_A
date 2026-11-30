@@ -1,6 +1,5 @@
 import asyncio
 import base64
-import json
 import os
 import re
 from pathlib import Path
@@ -25,6 +24,10 @@ _MAX_PR_TOTAL_BYTES = 10 * 1024 * 1024
 
 
 class GitCommandError(RuntimeError):
+    pass
+
+
+class TestCommandError(RuntimeError):
     pass
 
 
@@ -80,6 +83,69 @@ async def _run_git_async(
         message = stderr.decode("utf-8", errors="replace")[-1200:]
         raise GitCommandError("Git command failed during " + phase + ": " + message)
     return stdout.decode("utf-8", errors="replace").strip()
+
+
+async def _run_shell_command_async(
+    command: str,
+    cwd: Path,
+    *,
+    timeout: int,
+    phase: str,
+) -> str:
+    process = await asyncio.create_subprocess_exec(
+        "/bin/sh",
+        "-c",
+        command,
+        cwd=str(cwd),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
+    except asyncio.TimeoutError:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        raise TestCommandError("Test command timed out during " + phase)
+    if process.returncode != 0:
+        message = stdout.decode("utf-8", errors="replace")[-2000:]
+        raise TestCommandError(
+            "Test command exited with code "
+            + str(process.returncode)
+            + " during "
+            + phase
+            + ": "
+            + message
+        )
+    return stdout.decode("utf-8", errors="replace").strip()
+
+
+async def run_repository_test_suite(repo_path: str) -> dict[str, Any]:
+    settings = get_settings()
+    command = settings.test_command.strip()
+    if not command:
+        return {
+            "status": "skipped",
+            "reason": "MPA_TEST_COMMAND is not configured; the PR gate is not enforced.",
+        }
+    try:
+        output = await _run_shell_command_async(
+            command,
+            Path(repo_path),
+            timeout=settings.test_timeout_seconds,
+            phase="repository_tests",
+        )
+    except TestCommandError as exc:
+        return {
+            "status": "failed",
+            "command": command,
+            "output_tail": str(exc)[-2000:],
+        }
+    return {
+        "status": "passed",
+        "command": command,
+        "output_tail": output[-2000:],
+    }
 
 
 def _validate_github_url(repository_url: str) -> None:
