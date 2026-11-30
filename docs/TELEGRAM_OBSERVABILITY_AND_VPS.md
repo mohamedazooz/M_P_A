@@ -71,13 +71,34 @@ Requires a DNS A/AAAA record for `MPA_DOMAIN` pointing at the VPS.
    Restore drill: `pg_restore -h 127.0.0.1 -U mpa -d mpa --clean <dump-file>`.
 6. Telegram works on the VPS without any open inbound port (long polling).
 
-## 4. Known limitations
+## 4. Telegram operations dashboard
+
+The `telegram` compose profile runs a dedicated operations dashboard bot
+(`mpa_task_worker.telegram_dashboard`) beside the Hermes gateway:
+
+- A single pinned message, edited in place, shows live service health and the
+  recent durable task board with per-task status icons.
+- Inline buttons cancel running tasks; `/tasks` lists recent tasks and
+  `/cancel <id-prefix>` cancels by ID prefix.
+
+**Use a dedicated bot for the dashboard.** Telegram allows exactly one
+`getUpdates` consumer per bot token; if the Hermes gateway and the dashboard
+poll with the same token, Telegram returns 409 Conflict and one of them stops
+receiving updates. Create a second bot via @BotFather and set
+`TELEGRAM_DASHBOARD_BOT_TOKEN`. The dashboard falls back to
+`TELEGRAM_BOT_TOKEN` only when no dedicated token is configured (i.e. when the
+Hermes gateway is disabled).
+
+The dashboard is deny-by-default: only Telegram user IDs listed in
+`TELEGRAM_ALLOWED_USERS` are served; anyone else gets a rejection message.
+
+## 5. Known limitations
 
 - Telegram identity-to-owner linking is not implemented; see section 1.
 - Docker Desktop/WSL2 remains the documented local layout; on a Linux VPS run
   Compose directly from the repository root context as shown above.
-- The OpenHands container still mounts the host Docker socket; evaluate a
-  rootless Docker or socket-proxy setup before exposing the stack to the
-  public internet.
+- The OpenHands container still mounts the host Docker socket by default; the
+  opt-in `infra/compose.hardened.yaml` overlay routes it through a
+  least-privilege socket proxy.
 - Container images are still floating tags; pin digests before long-term
   production operation.

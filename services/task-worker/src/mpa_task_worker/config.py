@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     test_command: str = ""
     test_timeout_seconds: int = Field(default=900, ge=30, le=7200)
     telegram_bot_token: SecretStr = Field(default=SecretStr(""), validation_alias="TELEGRAM_BOT_TOKEN")
+    telegram_dashboard_bot_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="TELEGRAM_DASHBOARD_BOT_TOKEN"
+    )
     telegram_allowed_users: str = Field(default="", validation_alias="TELEGRAM_ALLOWED_USERS")
     telegram_dashboard_refresh_seconds: float = Field(default=30.0, ge=10.0, le=600.0)
 

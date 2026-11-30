@@ -52,6 +52,7 @@ Updated: 2026-11-29
 - [x] Telegram dashboard: a telegram-dashboard compose service (profile "telegram") running mpa_task_worker.telegram_dashboard — pinned system status + task board auto-refresh, /tasks and /cancel commands, inline cancel buttons, and deny-by-default TELEGRAM_ALLOWED_USERS enforcement; unit tests cover rendering and callback parsing.
 - [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
 - [ ] Verify the Telegram dashboard against a real bot token and allowlist, including a cancel button round-trip.
+- [ ] Documented 409 Conflict hazard: the dashboard needs a dedicated bot token (TELEGRAM_DASHBOARD_BOT_TOKEN) when the Hermes gateway polls the same token, because Telegram allows one getUpdates consumer per bot.
 
 ## Remaining end-to-end checks
 

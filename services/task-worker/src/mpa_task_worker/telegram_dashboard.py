@@ -104,7 +104,10 @@ def allowed_user_ids(raw: str) -> set[int]:
 class TelegramDashboard:
     def __init__(self) -> None:
         settings = get_settings()
-        self.bot_token = settings.telegram_bot_token.get_secret_value()
+        self.bot_token = (
+            settings.telegram_dashboard_bot_token.get_secret_value()
+            or settings.telegram_bot_token.get_secret_value()
+        )
         self.allowed = allowed_user_ids(settings.telegram_allowed_users)
         self.control_plane_url = settings.control_plane_url.rstrip("/")
         self.api_token = settings.api_token.get_secret_value()
@@ -233,7 +236,10 @@ class TelegramDashboard:
 
     async def run(self) -> None:
         if not self.bot_token:
-            raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
+            raise RuntimeError(
+                "TELEGRAM_DASHBOARD_BOT_TOKEN is not configured; a dedicated bot is"
+                " required when the Hermes gateway polls the same token"
+            )
         if not self.allowed:
             raise RuntimeError("TELEGRAM_ALLOWED_USERS is empty; deny-by-default blocks every user")
         offset = 0
