@@ -92,6 +92,29 @@ Hermes gateway is disabled).
 The dashboard is deny-by-default: only Telegram user IDs listed in
 `TELEGRAM_ALLOWED_USERS` are served; anyone else gets a rejection message.
 
+### Webhook mode (VPS with a domain)
+
+With a public domain behind the Caddy profile, prefer webhook mode over
+long-polling: faster delivery, no continuous polling loop, and no risk of
+`getUpdates` conflicts.
+
+1. Set in `.env`:
+   - `MPA_TELEGRAM_WEBHOOK_BASE_URL=https://<your-domain>` (must be https)
+   - `MPA_TELEGRAM_WEBHOOK_SECRET=<long random string>`
+2. Start with the `telegram` + `vps` profiles; Caddy routes
+   `/telegram/webhook*` to the dashboard service (port 8090).
+3. On startup the dashboard registers the webhook with Telegram
+   (`setWebhook` with the secret token) and validates the
+   `X-Telegram-Bot-Api-Secret-Token` header on every delivery; requests
+   without the correct secret are rejected with 401.
+4. Switching back to polling: clear `MPA_TELEGRAM_WEBHOOK_BASE_URL`; the
+   dashboard calls `deleteWebhook` on graceful shutdown, but if a previous
+   container was killed hard, delete the webhook once via the BotFather or a
+   `deleteWebhook` API call before `getUpdates` will work.
+
+The Hermes gateway keeps long-polling its own bot token; because the two
+bots are separate tokens, webhook and polling modes never collide.
+
 ## 5. Known limitations
 
 - Telegram identity-to-owner linking is not implemented; see section 1.
