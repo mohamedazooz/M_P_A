@@ -34,6 +34,11 @@ Updated: 2026-11-29
 - [x] Add the full-pipeline-planner Hermes skill for one-prompt research, measurable decomposition, durable sequential execution, and claim-by-claim verification.
 - [x] Add the factory-personas skill with Roo Code custom-mode definitions for five least-privilege software-factory personas.
 - [x] Surface task.tests_passed / task.tests_failed in the web UI status pill, transcript notices, and event stream; production build passed.
+- [x] Add a minimal ruff correctness baseline (E9/F63/F7/F82/F401) with a repo-root ruff.toml, auto-fix the two unused imports it found, and enforce it in CI as a lint job.
+- [x] Add scripts/mpa_client.py: a CLI SDK for the control plane (status, projects, create-project, task with --wait, tasks, task-events SSE, cancel, memory) usable from scripts or the Telegram dashboard.
+- [x] Add scripts/smoke_scraping.py: direct httpx scrape plus Firecrawl MCP scrape probe for validating the scraping runtime against a given URL.
+- [x] Add infra/compose.hardened.yaml: an opt-in docker-socket-proxy overlay that removes the direct /var/run/docker.sock mount from the openhands agent server (OpenHands issue #14902) and routes it through DOCKER_HOST=tcp://docker-socket-proxy:2375.
+- [x] Write docs/PROJECT_AND_TASK_MANAGEMENT.md: durable-queue management, DBOS fork_workflow recovery, Langfuse follow-up loops, TASKS.md pattern, Telegram chat discipline, and the morning review routine.
 
 ## Remaining end-to-end checks
 
@@ -47,6 +52,8 @@ Updated: 2026-11-29
 - [ ] Verify the vps profile on a real host: Caddy TLS issuance, web/control-plane routing, and a first db-backup dump plus restore drill.
 - [ ] Configure MPA_TEST_COMMAND per project toolchain and verify a failing test genuinely blocks pull-request publication.
 - [ ] Verify the full-pipeline-planner skill end to end: one prompt to researched subtasks, persisted plan, sequential PRs, and verified reports.
+- [ ] Verify the hardened overlay on a real host: confirm the openhands agent server honors DOCKER_HOST through the socket proxy and enable the narrowest extra proxy permission if an API call is blocked.
+- [ ] Verify the scraping runtime end to end with scripts/smoke_scraping.py against a live URL, and the SDK against a running control plane via scripts/mpa_client.py.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
 ## External prerequisites / blockers

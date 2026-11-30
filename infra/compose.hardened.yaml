@@ -1,0 +1,45 @@
+# Opt-in hardening overlay for the assistant profile.
+# Usage: docker compose -f compose.yaml -f compose.hardened.yaml --profile assistant up -d
+# Requires Docker Compose v2.24+ (uses the !override merge tag).
+#
+# Replaces the direct /var/run/docker.sock mount on the openhands agent server
+# with a least-privilege socket proxy (upstream reference: openhands issue #14902).
+# Verify the agent server honors DOCKER_HOST on the first hardened run; if a
+# needed Docker API action is blocked, enable the narrowest extra permission
+# on the proxy below rather than falling back to the raw socket.
+services:
+  docker-socket-proxy:
+    image: tecnativa/docker-socket-proxy:0.3.0
+    container_name: mpa-docker-socket-proxy
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      CONTAINERS: "1"
+      EXEC: "1"
+      IMAGES: "1"
+      INFO: "1"
+      NETWORKS: "1"
+      PING: "1"
+      POST: "1"
+      VERSION: "1"
+      VOLUMES: "1"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    expose:
+      - "2375"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cpus: 0.1
+    mem_limit: 128m
+
+  openhands:
+    environment:
+      DOCKER_HOST: "tcp://docker-socket-proxy:2375"
+    volumes: !override
+      - openhands_data:/opt/openhands/workspace
+      - ${MPA_PROJECTS_HOST_ROOT:?Set MPA_PROJECTS_HOST_ROOT in .env}:/workspace/projects
+    depends_on:
+      docker-socket-proxy:
+        condition: service_started

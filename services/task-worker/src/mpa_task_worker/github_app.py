@@ -3,7 +3,6 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import quote, urlsplit
 from typing import Any
 
