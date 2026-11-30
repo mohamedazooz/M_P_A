@@ -144,6 +144,15 @@ async def create_coding_task(
     return result
 
 
+@mcp.tool()
+async def list_coding_tasks(limit: int = 30) -> list[dict[str, Any]]:
+    """List recent coding tasks across projects with status and project, before planning new work."""
+    if not 1 <= limit <= 100:
+        raise ValueError("limit must be between 1 and 100.")
+    result = await _control_plane_request("GET", f"/v1/tasks?limit={limit}")
+    return result if isinstance(result, list) else []
+
+
 def _canonical_task_id(task_id: str) -> str:
     try:
         return str(UUID(task_id))

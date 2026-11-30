@@ -41,6 +41,16 @@ Updated: 2026-11-29
 - [x] Write docs/PROJECT_AND_TASK_MANAGEMENT.md: durable-queue management, DBOS fork_workflow recovery, Langfuse follow-up loops, TASKS.md pattern, Telegram chat discipline, and the morning review routine.
 - [x] Add scripts/check_env.py: validate a local .env against the compose file per profile (required vars, quote/whitespace value sanity, argon2 hash format) without printing secrets.
 - [x] Validate the owner .env against the assistant and observability profiles: corrected the quoted owner password hash and a trailing-space base URL, generated LANGFUSE_NEXTAUTH_SECRET and LANGFUSE_SALT_ENCRYPTION_KEY, and confirmed the argon2 hash parses; only the vps-profile variables (MPA_DOMAIN, MPA_BACKUPS_HOST_ROOT) remain unset until VPS deployment.
+- [x] Add list_coding_tasks to the M_P_A MCP Bridge so the master agent can see existing work before spawning sub-tasks; bridge tests 4 -> 6.
+- [x] Add the master-orchestrator Hermes skill: board inspection, decomposition with acceptance checks, self-contained per-persona sub-prompts, durable sub-task spawning, evidence-based monitoring, and memory-persisted plans.
+
+## Dashboard and sessions gaps (not yet built)
+
+- [ ] Web UI task list panel: GET /v1/tasks exists but the UI never renders a task board; add an active/recent tasks panel with status pills and per-task transcript drill-in.
+- [ ] Web UI sub-task visibility: parent plan -> spawned task IDs mapping (persisted via save_project_memory) is not rendered; add an orchestration view when master-orchestrator plans are present.
+- [ ] Multi-session support: the web UI has one transcript and one Hermes run context; requires a session entity in the control plane (list/create/switch/rename/archive), per-session run isolation, and a session sidebar in the UI.
+- [ ] Telegram dashboard: only the pinned-status probe pattern is documented; a real implementation needs a Telegram-side poller that renders task list, last events, and cancel buttons using the mpa_client SDK surface.
+- [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
 
 ## Remaining end-to-end checks
 
