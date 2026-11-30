@@ -33,6 +33,7 @@ Updated: 2026-11-29
 - [x] Add a mandatory PR test gate: MPA_TEST_COMMAND runs in the task worktree before pull-request publication; a failing test refuses the PR and fails the task closed.
 - [x] Add the full-pipeline-planner Hermes skill for one-prompt research, measurable decomposition, durable sequential execution, and claim-by-claim verification.
 - [x] Add the factory-personas skill with Roo Code custom-mode definitions for five least-privilege software-factory personas.
+- [x] Surface task.tests_passed / task.tests_failed in the web UI status pill, transcript notices, and event stream; production build passed.
 
 ## Remaining end-to-end checks
 
