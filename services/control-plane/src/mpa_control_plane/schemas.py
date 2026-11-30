@@ -66,6 +66,43 @@ class TaskView(BaseModel):
     updated_at: datetime
 
 
+class ChatSessionCreate(BaseModel):
+    title: str = Field(default="Session", min_length=1, max_length=200)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Session title cannot be blank.")
+        return value
+
+
+class ChatSessionUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    archived: bool | None = None
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not value:
+            raise ValueError("Session title cannot be blank.")
+        return value
+
+
+class ChatSessionView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    title: str
+    archived: bool
+    created_at: datetime
+    updated_at: datetime
+
+
 class TaskEventCreate(BaseModel):
     event_type: str = Field(pattern=r"^[a-z][a-z0-9_.-]{1,63}$")
     payload: dict[str, Any] = Field(default_factory=dict)

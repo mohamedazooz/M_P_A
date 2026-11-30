@@ -44,13 +44,14 @@ Updated: 2026-11-29
 - [x] Add list_coding_tasks to the M_P_A MCP Bridge so the master agent can see existing work before spawning sub-tasks; bridge tests 4 -> 6.
 - [x] Add the master-orchestrator Hermes skill: board inspection, decomposition with acceptance checks, self-contained per-persona sub-prompts, durable sub-task spawning, evidence-based monitoring, and memory-persisted plans.
 
-## Dashboard and sessions gaps (not yet built)
+## Dashboard and sessions gaps
 
-- [ ] Web UI task list panel: GET /v1/tasks exists but the UI never renders a task board; add an active/recent tasks panel with status pills and per-task transcript drill-in.
-- [ ] Web UI sub-task visibility: parent plan -> spawned task IDs mapping (persisted via save_project_memory) is not rendered; add an orchestration view when master-orchestrator plans are present.
-- [ ] Multi-session support: the web UI has one transcript and one Hermes run context; requires a session entity in the control plane (list/create/switch/rename/archive), per-session run isolation, and a session sidebar in the UI.
-- [ ] Telegram dashboard: only the pinned-status probe pattern is documented; a real implementation needs a Telegram-side poller that renders task list, last events, and cancel buttons using the mpa_client SDK surface.
+- [x] Web UI task list panel: a Task board panel now renders the 30 most recent durable tasks with status pills, project slugs, and IDs; clicking a row loads its history and event stream, and the board auto-refreshes every 30 seconds.
+- [ ] Web UI sub-task tree view: parent plan -> spawned task IDs mapping (persisted via save_project_memory tag master-plan) is visible only through the project memory panel; a dedicated orchestration tree view is still open.
+- [x] Multi-session support (v1): a durable ChatSession entity in the control plane (create/list/rename/archive/delete with auth + CSRF), a sessions sidebar in the web UI, and the active session ID forwarded to Hermes runs (session_id was already accepted by HermesRunRequest); per-session transcript history across browser reloads remains a follow-up.
+- [x] Telegram dashboard: a telegram-dashboard compose service (profile "telegram") running mpa_task_worker.telegram_dashboard — pinned system status + task board auto-refresh, /tasks and /cancel commands, inline cancel buttons, and deny-by-default TELEGRAM_ALLOWED_USERS enforcement; unit tests cover rendering and callback parsing.
 - [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
+- [ ] Verify the Telegram dashboard against a real bot token and allowlist, including a cancel button round-trip.
 
 ## Remaining end-to-end checks
 

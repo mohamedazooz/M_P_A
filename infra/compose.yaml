@@ -319,6 +319,28 @@ services:
     cpus: 0.15
     mem_limit: 256m
 
+  telegram-dashboard:
+    build:
+      context: ..
+      dockerfile: services/task-worker/Dockerfile
+    container_name: mpa-telegram-dashboard
+    profiles: ["telegram"]
+    restart: unless-stopped
+    command: ["python", "-m", "mpa_task_worker.telegram_dashboard"]
+    environment:
+      MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
+      MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS: ${MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS:-30}
+    depends_on:
+      control-plane:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    cpus: 0.05
+    mem_limit: 96m
+
   web:
     build:
       context: ..

@@ -5,6 +5,8 @@ import ArchitectureMap from "./ArchitectureMap";
 type TranscriptItem = { role: "user" | "assistant" | "system"; text: string };
 type RunEvent = { event: string; data: string; time: string };
 type ProjectOption = { slug: string; name: string };
+type TaskRow = { id: string; project_slug: string; status: string; created_at: string };
+type SessionRow = { id: string; title: string; archived: boolean; created_at: string; updated_at: string };
 type SystemStatus = {
   overall: string;
   checked_at: string;
@@ -53,6 +55,9 @@ export default function App() {
   const [pullRequestUrl, setPullRequestUrl] = useState("");
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
+  const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
+  const [sessions, setSessions] = useState<SessionRow[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState("");
   const [voiceStatus, setVoiceStatus] = useState("off");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -260,6 +265,7 @@ export default function App() {
       body: JSON.stringify({
         input: requestText,
         ...(projectSlug.trim() ? { project_slug: projectSlug.trim() } : {}),
+        ...(activeSessionId ? { session_id: activeSessionId } : {}),
       }),
     });
     if (!response.ok) throw new Error(await responseError(response));
@@ -270,7 +276,7 @@ export default function App() {
     setRunEvents([]);
     void streamRunEvents(result.run_id);
     return result.run_id as string;
-  }, [csrf, projectSlug, streamRunEvents]);
+  }, [activeSessionId, csrf, projectSlug, streamRunEvents]);
 
   const sendToolOutput = useCallback((callId: string, output: unknown) => {
     const channel = channelRef.current;
@@ -521,8 +527,91 @@ export default function App() {
       });
       if (!response.ok) throw new Error(await responseError(response));
       setTaskStatus("cancel_requested");
+      void refreshTaskBoard();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to cancel the coding task.");
+    }
+  };
+
+  const refreshTaskBoard = useCallback(async () => {
+    try {
+      const response = await fetch("/v1/tasks?limit=30", { credentials: "same-origin" });
+      if (!response.ok) return;
+      const rows = await response.json();
+      if (Array.isArray(rows)) setTaskBoard(rows as TaskRow[]);
+    } catch {
+      return;
+    }
+  }, []);
+
+  const focusTask = useCallback(async (row: TaskRow) => {
+    const terminal = ["completed", "failed", "cancelled", "dispatch_failed", "tests_failed"];
+    setTaskId(row.id);
+    setTaskStatus(row.status);
+    setPullRequestUrl("");
+    taskAbortRef.current?.abort();
+    try {
+      const historyResponse = await fetch(
+        "/v1/tasks/" + encodeURIComponent(row.id) + "/events/recent?after_id=0&limit=100",
+        { credentials: "same-origin" },
+      );
+      if (historyResponse.ok) {
+        const history = await historyResponse.json();
+        setTaskEvents((Array.isArray(history) ? history : []).map((item: { id: number; event_type: string; payload: unknown; created_at: string }) => ({
+          event: item.event_type,
+          data: JSON.stringify(item.payload),
+          time: new Date(item.created_at).toLocaleTimeString(),
+        })));
+        const lastId = (Array.isArray(history) ? history : []).reduce((max: number, item: { id: number }) => Math.max(max, item.id), 0);
+        if (!terminal.includes(row.status)) void streamTaskEvents(row.id, lastId);
+        return;
+      }
+    } catch {
+      return;
+    }
+    void streamTaskEvents(row.id);
+  }, [streamTaskEvents]);
+
+  const switchSession = useCallback((id: string, title: string) => {
+    setActiveSessionId(id);
+    setTranscript([]);
+    addTranscript("system", "Switched to session: " + title);
+  }, [addTranscript]);
+
+  const createSession = async () => {
+    const title = window.prompt("New session name", "Session " + (sessions.length + 1));
+    if (!title || !title.trim()) return;
+    try {
+      const response = await fetch("/v1/sessions", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ title: title.trim() }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const created = await response.json();
+      setSessions((rows) => [created as SessionRow, ...rows]);
+      switchSession(created.id, created.title);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create the session.");
+    }
+  };
+
+  const deleteSession = async (id: string) => {
+    try {
+      const response = await fetch("/v1/sessions/" + encodeURIComponent(id), {
+        method: "DELETE",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      setSessions((rows) => rows.filter((row) => row.id !== id));
+      if (id === activeSessionId) {
+        setActiveSessionId("");
+        setTranscript([]);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to delete the session.");
     }
   };
 
@@ -690,6 +779,12 @@ export default function App() {
         const active = Array.isArray(taskRows)
           ? taskRows.find((item: { status: string }) => !["completed", "failed", "cancelled", "dispatch_failed"].includes(item.status))
           : null;
+        setTaskBoard(Array.isArray(taskRows) ? (taskRows as TaskRow[]) : []);
+        const sessionsResponse = await fetch("/v1/sessions", { credentials: "same-origin" });
+        if (sessionsResponse.ok && !cancelled) {
+          const sessionRows = await sessionsResponse.json();
+          if (Array.isArray(sessionRows)) setSessions(sessionRows as SessionRow[]);
+        }
         if (active) {
           setTaskId(active.id);
           setTaskStatus(active.status);
@@ -720,8 +815,12 @@ export default function App() {
       }
     };
     void restoreWorkspace();
-    return () => { cancelled = true; };
-  }, [authState, streamTaskEvents]);
+    const boardInterval = window.setInterval(() => void refreshTaskBoard(), 30000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(boardInterval);
+    };
+  }, [authState, refreshTaskBoard, streamTaskEvents]);
 
   if (authState === "checking") {
     return <main className="center-screen"><div className="panel">Connecting to M_P_A…</div></main>;
@@ -850,9 +949,42 @@ export default function App() {
               ))}
             </div>
           </section>
+
+          <section className="panel task-panel">
+            <div className="panel-title">
+              <div><strong>Task board</strong><span className="muted small-text">Recent durable tasks</span></div>
+              <button className="ghost" onClick={() => void refreshTaskBoard()}>Refresh</button>
+            </div>
+            <div className="task-board">
+              {taskBoard.length === 0 && <p className="empty-state compact">No durable tasks yet.</p>}
+              {taskBoard.map((row) => (
+                <button className={"board-row" + (row.id === taskId ? " focused" : "")} key={row.id} onClick={() => void focusTask(row)}>
+                  <span className={"status-pill " + row.status}>{row.status.replaceAll("_", " ")}</span>
+                  <span className="board-project">{row.project_slug}</span>
+                  <code>{row.id.slice(0, 8)}</code>
+                  <time>{new Date(row.created_at).toLocaleString()}</time>
+                </button>
+              ))}
+            </div>
+          </section>
         </div>
 
         <aside className="side-column">
+          <section className="panel side-card">
+            <p className="eyebrow">SESSIONS</p>
+            <h2>Conversations</h2>
+            <ul className="session-list">
+              {sessions.length === 0 && <li className="muted small-text">No sessions yet.</li>}
+              {sessions.map((row) => (
+                <li className={row.id === activeSessionId ? "active" : ""} key={row.id}>
+                  <button className="session-switch" onClick={() => switchSession(row.id, row.title)}>{row.title}</button>
+                  <button className="ghost danger session-delete" aria-label={"Delete session " + row.title} onClick={() => void deleteSession(row.id)}>×</button>
+                </li>
+              ))}
+            </ul>
+            <button className="primary small" onClick={() => void createSession()}>New session</button>
+            <p className="muted small-text">Each session keeps its own Hermes context.</p>
+          </section>
           <section className="panel side-card">
             <p className="eyebrow">CONNECTED RUNTIME</p>
             <h2>Hermes Agent</h2>
