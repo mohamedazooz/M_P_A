@@ -228,3 +228,19 @@ audio { width: 100%; height: 30px; opacity: .65; }
 @media(max-width:720px) { .system-health-strip { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 
 .map-legend.health-ok i { background:#50d6a0;box-shadow:0 0 8px rgba(80,214,160,.4); }.map-legend.health-warn i { background:#e4b75f; }
+
+.task-board { display: grid; gap: 6px; }
+.board-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto auto; align-items: center; gap: 9px; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: rgba(11,20,34,.5); cursor: pointer; text-align: left; color: inherit; font: inherit; }
+.board-row:hover { background: #17253a; }
+.board-row.focused { border-color: #3d6ea8; }
+.board-row.focused:hover { background: #17253a; }
+.board-project { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 650; }
+.board-row time { color: var(--muted); font-size: 10px; white-space: nowrap; }
+.board-row code { font-size: 10px; color: var(--muted); }
+.session-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
+.session-list li { display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 6px; align-items: center; }
+.session-list li.active .session-switch { border-color: #3d6ea8; color: #cfe3ff; }
+.session-switch { padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; background: rgba(11,20,34,.5); color: inherit; font: inherit; font-size: 12px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.session-switch:hover { background: #17253a; }
+.session-delete { padding: 4px 9px; }
+.primary.small { width: 100%; font-size: 12px; padding: 8px 10px; }

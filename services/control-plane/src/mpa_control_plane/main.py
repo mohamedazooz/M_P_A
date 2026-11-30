@@ -18,6 +18,7 @@ from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
 from .database import engine
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
+from .sessions import router as sessions_router
 from .tasks import router as tasks_router
 
 settings_at_start = get_settings()
@@ -38,6 +39,7 @@ app.add_middleware(
     https_only=settings_at_start.environment.lower() == "production",
 )
 app.include_router(tasks_router)
+app.include_router(sessions_router)
 
 
 class LoginRequest(BaseModel):
