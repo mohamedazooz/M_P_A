@@ -1,0 +1,7 @@
+{$MPA_DOMAIN} {
+	encode gzip
+
+	handle {
+		reverse_proxy web:80
+	}
+}

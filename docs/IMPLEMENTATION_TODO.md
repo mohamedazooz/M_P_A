@@ -38,11 +38,15 @@ Updated: 2026-11-29
 - [ ] Verify Hermes LLM inference using the configured provider key.
 - [ ] Verify one real DBOS/PostgreSQL/OpenHands coding task, isolated worktree creation, test execution, artifacts, cancellation, and restart recovery.
 - [ ] Verify Telegram gateway with an actual bot token and an explicit allowlist.
+- [ ] Verify Langfuse traces appear for Hermes LLM calls and MCP tool calls with the self-hosted observability profile.
+- [ ] Verify the vps profile on a real host: Caddy TLS issuance, web/control-plane routing, and a first db-backup dump plus restore drill.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
 ## External prerequisites / blockers
 
 - [ ] The local .env file is absent. Full-stack startup is intentionally blocked until the owner creates it from .env.example and sets distinct service secrets.
+- [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS to trusted user IDs.
+- [ ] Langfuse plugin installation inside the Hermes container requires the observability profile and project keys in the UI.
 - [ ] OPENAI_API_KEY is required for live Realtime voice and, when using OpenAI as the main model provider, Hermes reasoning.
 - [ ] OPENHANDS_LLM_API_KEY (or a separately configured supported provider) is required for actual OpenHands coding execution.
 - [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS.
