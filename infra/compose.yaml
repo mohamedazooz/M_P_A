@@ -342,6 +342,8 @@ services:
         condition: service_healthy
     expose:
       - "8090"
+    ports:
+      - "127.0.0.1:8090:8090"
     security_opt:
       - no-new-privileges:true
     cpus: 0.05
@@ -389,7 +391,7 @@ services:
   db-backup:
     image: pgvector/pgvector:pg17
     container_name: mpa-db-backup
-    profiles: ["vps"]
+    profiles: ["vps", "backups"]
     restart: unless-stopped
     environment:
       PGPASSWORD: ${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}
