@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import require_authenticated_read, require_authenticated_write
 from .database import get_db_session
+from .config import get_settings
 from .models import Project, ProjectPlan, Task
 from .schemas import PlanItemStatusUpdate, ProjectPlanCreate
 from .tasks import _dispatch_task
@@ -169,8 +170,11 @@ async def execute_project_plan(
     if found is None:
         raise HTTPException(status_code=404, detail="Plan not found")
     plan, project = found
-    if plan.status == "draft":
+    autonomy_mode = get_settings().autonomy_mode
+    if plan.status == "draft" and autonomy_mode != "continuous":
         raise HTTPException(status_code=409, detail="Approve the plan before execution")
+    if plan.status == "draft" and autonomy_mode == "continuous":
+        plan.status = "approved"
     if plan.execution_task_id:
         task = await session.get(Task, UUID(plan.execution_task_id))
         if task:
@@ -184,12 +188,12 @@ async def execute_project_plan(
 
     items = plan.plan_items or []
     execution_prompt = (
-        "Execute the following owner-approved project plan end-to-end. Preserve existing behavior, "
+        "Execute this project-scoped plan end-to-end under the configured autonomy mode. The owner explicitly requested continuous autonomy for routine project work. Preserve existing behavior, "
         "inspect the repository before editing, research official documentation and reputable open-source "
         "implementations where needed, follow project conventions, implement in small coherent steps, "
         "run focused tests and the full relevant test suite, review your own diff for correctness/security, "
         "and report evidence, changed files, test results, limitations, and remaining work. "
-        "Do not merge or deploy.\n\n"
+        "Do not merge or deploy. Do not delete user data, run destructive database operations, rotate credentials, change billing, open firewall/network access, or change production infrastructure without asking the owner first and presenting options. If blocked, report the error and propose multiple actionable fixes instead of silently bypassing it.\\n\\n"
         f"PLAN: {plan.title}\nSUMMARY: {plan.summary}\nRESEARCH: {plan.research_summary}\n"
         "REFERENCES:\n" + json.dumps(plan.references or [], ensure_ascii=False) +
         "\nTASKS:\n" + json.dumps(items, ensure_ascii=False, indent=2)

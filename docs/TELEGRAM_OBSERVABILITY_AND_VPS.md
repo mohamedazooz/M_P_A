@@ -71,50 +71,40 @@ Requires a DNS A/AAAA record for `MPA_DOMAIN` pointing at the VPS.
    Restore drill: `pg_restore -h 127.0.0.1 -U mpa -d mpa --clean <dump-file>`.
 6. Telegram works on the VPS without any open inbound port (long polling).
 
-## 4. Telegram operations dashboard
+## 4. Telegram task and incident notifications (one bot)
 
-The `telegram` compose profile runs a dedicated operations dashboard bot
-(`mpa_task_worker.telegram_dashboard`) beside the Hermes gateway:
+Hermes remains the only inbound update consumer for the one Telegram bot.
+It owns chat, voice notes, files, commands, and the conversational session.
+The telegram Compose profile runs mpa_task_worker.telegram_dashboard as an
+outbound-only notifier using the same TELEGRAM_BOT_TOKEN.
 
-- A single pinned message, edited in place, shows live service health and the
-  recent durable task board with per-task status icons.
-- Inline buttons cancel running tasks; `/tasks` lists recent tasks and
-  `/cancel <id-prefix>` cancels by ID prefix.
+The notifier must never call getUpdates, setWebhook, or deleteWebhook.
+This is deliberate: two inbound consumers on one token cause Telegram
+409 Conflict. Hermes receives updates; the notifier only sends messages and
+edits its pinned status/task board.
 
-**Use a dedicated bot for the dashboard.** Telegram allows exactly one
-`getUpdates` consumer per bot token; if the Hermes gateway and the dashboard
-poll with the same token, Telegram returns 409 Conflict and one of them stops
-receiving updates. Create a second bot via @BotFather and set
-`TELEGRAM_DASHBOARD_BOT_TOKEN`. The dashboard falls back to
-`TELEGRAM_BOT_TOKEN` only when no dedicated token is configured (i.e. when the
-Hermes gateway is disabled).
+Configuration:
+- TELEGRAM_BOT_TOKEN: the existing Hermes bot token (one token only).
+- TELEGRAM_ALLOWED_USERS: trusted numeric Telegram user IDs.
+- TELEGRAM_HOME_CHANNEL: optional numeric DM/group chat ID for notifications.
+  For one private user, the notifier can fall back to the sole allowlisted ID.
+- MPA_WEB_UI_URL: the HTTPS URL of the existing M_P_A web app / Mini App.
 
-The dashboard is deny-by-default: only Telegram user IDs listed in
-`TELEGRAM_ALLOWED_USERS` are served; anyone else gets a rejection message.
+The notifier posts a pinned system-health/task board and sends a separate alert
+when a task fails. The alert button opens the matching task in the web app
+(page=runs&task_id=...). It does not claim that a retry, decomposition, or
+cancellation happened unless the corresponding authenticated Control Plane
+action actually ran. Use the Mini App for task decisions and execution controls.
 
-### Webhook mode (VPS with a domain)
+On an always-on VPS, Hermes long polling is appropriate and needs no inbound
+Telegram port or webhook reverse-proxy route. Set the bot Menu Button to the
+same HTTPS Mini App URL after checking the domain and configuring the Main Mini
+App in BotFather. All services may remain running 24/7; the Mini App UI itself
+opens only when the user launches it.
 
-With a public domain behind the Caddy profile, prefer webhook mode over
-long-polling: faster delivery, no continuous polling loop, and no risk of
-`getUpdates` conflicts.
-
-1. Set in `.env`:
-   - `MPA_TELEGRAM_WEBHOOK_BASE_URL=https://<your-domain>` (must be https)
-   - `MPA_TELEGRAM_WEBHOOK_SECRET=<long random string>`
-2. Start with the `telegram` + `vps` profiles; Caddy routes
-   `/telegram/webhook*` to the dashboard service (port 8090).
-3. On startup the dashboard registers the webhook with Telegram
-   (`setWebhook` with the secret token) and validates the
-   `X-Telegram-Bot-Api-Secret-Token` header on every delivery; requests
-   without the correct secret are rejected with 401.
-4. Switching back to polling: clear `MPA_TELEGRAM_WEBHOOK_BASE_URL`; the
-   dashboard calls `deleteWebhook` on graceful shutdown, but if a previous
-   container was killed hard, delete the webhook once via the BotFather or a
-   `deleteWebhook` API call before `getUpdates` will work.
-
-The Hermes gateway keeps long-polling its own bot token; because the two
-bots are separate tokens, webhook and polling modes never collide.
-
+The Telegram allowlist is still only a channel gate. Until Telegram identities
+are linked to distinct M_P_A owner accounts, keep the allowlist restricted to
+the owner.
 ## 5. Known limitations
 
 - Telegram identity-to-owner linking is not implemented; see section 1.

@@ -28,6 +28,7 @@ async def test_plan_requires_approval_and_executes_once(monkeypatch) -> None:
             yield session
 
     app.dependency_overrides[get_db_session] = override_db
+    monkeypatch.setattr(plans, "get_settings", lambda: SimpleNamespace(autonomy_mode="ask_at_milestones"))
     monkeypatch.setattr(
         auth,
         "get_settings",

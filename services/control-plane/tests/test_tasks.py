@@ -34,6 +34,16 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch, tmp_path) 
         "get_settings",
         lambda: SimpleNamespace(api_token=SecretStr("test-service-token")),
     )
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            artifacts_root=tmp_path,
+            openrouter_api_key=SecretStr("synthetic-openrouter-key"),
+            gemini_api_key=SecretStr("synthetic-gemini-key"),
+            hf_token=SecretStr("synthetic-hf-token"),
+        ),
+    )
     workflow_calls: list[tuple[dict, str]] = []
 
     async def fake_start_job(payload: dict, workflow_id: str) -> None:
@@ -101,6 +111,16 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch, tmp_path) 
             assert isolated_memory.status_code == 200
             assert isolated_memory.json() == []
 
+            configured_role = await client.put(
+                "/v1/models/roles/coding",
+                headers=headers,
+                json={
+                    "provider": "openrouter",
+                    "model": "example/coding-model",
+                    "reasoning_effort": "medium",
+                },
+            )
+            assert configured_role.status_code == 200
             task_headers = {**headers, "Idempotency-Key": "task-request-0001"}
             task_body = {
                 "project_slug": "sample-project",

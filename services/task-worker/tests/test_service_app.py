@@ -53,11 +53,15 @@ def test_healthz_exposes_only_non_secret_readiness(monkeypatch: pytest.MonkeyPat
     import mpa_task_worker.service as service
 
     settings = SimpleNamespace(
-        openhands_llm_model="openrouter/particle-ai/particle-1:free",
-        openhands_llm_api_key=SecretStr("private-key-never-returned"),
+        openhands_llm_model="",
+        openhands_llm_api_key=SecretStr(""),
+        openrouter_api_key=SecretStr(""),
+        gemini_api_key=SecretStr(""),
+        hf_token=SecretStr("private-hf-key-never-returned"),
         github_app_id="",
         github_app_installation_id="",
         github_app_private_key=SecretStr(""),
+        github_app_private_key_path=None,
         worker_concurrency=1,
     )
     monkeypatch.setattr(service, "get_settings", lambda: settings)
@@ -69,7 +73,10 @@ def test_healthz_exposes_only_non_secret_readiness(monkeypatch: pytest.MonkeyPat
 
     assert response.status_code == 200
     body = response.json()
-    assert body["model_provider"] == "openrouter"
+    assert body["model_provider"] == "user_selectable"
+    assert body["model"] is None
     assert body["model_configured"] is True
+    assert body["model_providers"]["huggingface"] is True
+    assert body["model_providers"]["openrouter"] is False
     assert body["github_app_configured"] is False
-    assert "private-key-never-returned" not in response.text
+    assert "private-hf-key-never-returned" not in response.text

@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import asynccontextmanager
 import re
 import secrets
 from datetime import datetime, timezone
@@ -11,22 +12,58 @@ from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatc
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import text
+from sqlalchemy import inspect, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
-from .database import engine
+from .database import SessionLocal, engine, get_db_session
+from .model_roles import ensure_model_roles, get_model_role
+from .agent_profiles import ensure_agent_profiles, get_mode_agent
+from .models import AgentModeSetting, AgentProfile, AgentSkill, ModelRoleSetting
+from .model_routes import router as model_router
+from .skill_routes import router as skill_router
+from .integration_routes import router as integration_router
+from .agent_routes import router as agent_router
+from .telegram_auth import validate_telegram_init_data
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
 from .sessions import router as sessions_router
 from .tasks import router as tasks_router
 from .plans import router as plans_router
 
 settings_at_start = get_settings()
+
+def _ensure_model_role_columns(sync_connection) -> None:
+    inspector = inspect(sync_connection)
+    columns = {column["name"] for column in inspector.get_columns("model_role_settings")}
+    if "configured" not in columns:
+        sync_connection.execute(
+            text(
+                "ALTER TABLE model_role_settings "
+                "ADD COLUMN configured BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    async with engine.begin() as connection:
+        await connection.run_sync(ModelRoleSetting.__table__.create, checkfirst=True)
+        await connection.run_sync(_ensure_model_role_columns)
+        await connection.run_sync(AgentProfile.__table__.create, checkfirst=True)
+        await connection.run_sync(AgentModeSetting.__table__.create, checkfirst=True)
+        await connection.run_sync(AgentSkill.__table__.create, checkfirst=True)
+    async with SessionLocal() as session:
+        await ensure_model_roles(session)
+        await ensure_agent_profiles(session)
+    yield
+
+
 app = FastAPI(
     title="M_P_A Control Plane",
     version="0.1.0",
     description="Policy-enforcing API for Hermes, durable tasks, and live sessions.",
+    lifespan=lifespan,
 )
 app.add_middleware(
     SessionMiddleware,
@@ -42,10 +79,19 @@ app.add_middleware(
 app.include_router(tasks_router)
 app.include_router(sessions_router)
 app.include_router(plans_router)
+app.include_router(model_router)
+app.include_router(agent_router)
+app.include_router(skill_router)
+app.include_router(integration_router)
+
 
 
 class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
+
+
+class TelegramLoginRequest(BaseModel):
+    init_data: str = Field(min_length=1, max_length=16_384)
 
 
 @app.get("/healthz", tags=["health"])
@@ -119,8 +165,53 @@ async def system_status(
             "model": settings.realtime_model,
         },
         "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
+        "integrations": {
+            "openrouter": bool(settings.openrouter_api_key.get_secret_value()),
+            "gemini": bool(settings.gemini_api_key.get_secret_value()),
+            "huggingface": bool(settings.hf_token.get_secret_value()),
+            "kaggle": bool(settings.kaggle_api_token.get_secret_value()),
+            "n8n": bool(settings.n8n_mcp_server_url.strip() and settings.n8n_mcp_api_key.get_secret_value()),
+        },
     }
 
+
+@app.post("/v1/auth/telegram", tags=["auth"])
+async def telegram_mini_app_login(
+    payload: TelegramLoginRequest,
+    request: Request,
+) -> dict[str, str]:
+    """Validate Telegram-signed Mini App data and mint the same owner session."""
+    settings = get_settings()
+    bot_token = settings.telegram_bot_token.get_secret_value()
+    if not bot_token or not settings.telegram_allowed_users.strip():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Telegram Mini App authentication is not configured",
+        )
+    try:
+        telegram_user = validate_telegram_init_data(
+            payload.init_data,
+            bot_token,
+            settings.telegram_allowed_users,
+            max_age_seconds=86_400,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Telegram authentication failed; reopen the Mini App from the bot",
+        ) from exc
+
+    csrf_token = secrets.token_urlsafe(32)
+    request.session.clear()
+    request.session["user_id"] = "owner"
+    request.session["csrf_token"] = csrf_token
+    request.session["auth_method"] = "telegram"
+    request.session["telegram_user_id"] = str(telegram_user["id"])
+    return {
+        "user_id": "owner",
+        "csrf_token": csrf_token,
+        "auth_method": "telegram",
+    }
 
 @app.post("/v1/auth/login", tags=["auth"])
 async def login(payload: LoginRequest, request: Request) -> dict[str, str]:
@@ -388,12 +479,72 @@ async def start_hermes_run(
     payload: HermesRunRequest,
     _identity: Annotated[str, Depends(require_authenticated_write)],
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key")],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
 ) -> dict[str, Any]:
-    return await HermesGatewayClient(get_settings()).start_run(
-        payload,
-        idempotency_key=idempotency_key,
-    )
+    try:
+        _, profile = await get_mode_agent(session, payload.mode)
+        role = await get_model_role(session, profile.model_role)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Select a valid chat mode and agent") from exc
 
+    provider_settings = get_settings()
+    if role.provider == "openrouter" and not provider_settings.openrouter_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured on the server.")
+    if role.provider == "gemini" and not provider_settings.gemini_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured on the server.")
+    if role.provider == "huggingface" and not provider_settings.hf_token.get_secret_value():
+        raise HTTPException(status_code=503, detail="HF_TOKEN is not configured on the server.")
+    if not role.provider or not role.model:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Choose a provider and model for the {profile.model_role} role in Settings before starting this run.",
+        )
+
+    instructions = profile.instructions.strip()
+    active_skills = await session.scalars(
+        select(AgentSkill).where(
+            AgentSkill.enabled.is_(True),
+            AgentSkill.mode.in_(["both", payload.mode]),
+        ).order_by(AgentSkill.name)
+    )
+    skill_rows = list(active_skills.all())
+    if skill_rows:
+        skill_block = "\n\nOWNER-ENABLED SKILLS (trusted owner configuration):\n" + "\n\n".join(
+            f"### {skill.name}\n{skill.description}\n{skill.instructions}" for skill in skill_rows
+        )
+        instructions += skill_block[:24000]
+    if payload.mode == "chat":
+        instructions += (
+            "\n\nCURRENT MODE: interactive chat. Answer direct questions naturally. "
+            "When the user asks for an action, use tools and perform it; do not just explain. "
+            "Spawn specialist subagents for independent work, give them concrete sub-prompts, "
+            "and track their task IDs/status until verified."
+        )
+    else:
+        instructions += (
+            "\n\nCURRENT MODE: full plan and execute. Research first with configured web/MCP/browser tools, "
+            "inspect repository and project memory, build a dependency-ordered plan, decompose the mandate "
+            "into specialist subagents with explicit sub-prompts and acceptance criteria, spawn and monitor "
+            "all children, implement code through durable tasks, run tests, request independent review, "
+            "and report evidence. Do not stop after planning."
+        )
+    if payload.instructions:
+        instructions += "\n\nAdditional owner instructions:\n" + payload.instructions.strip()
+
+    request_payload = payload.model_copy(update={"instructions": instructions})
+    result = await HermesGatewayClient(get_settings()).start_run(
+        request_payload,
+        idempotency_key=idempotency_key,
+        model_profile={
+            "provider": role.provider,
+            "model": role.model,
+            "reasoning_effort": role.reasoning_effort,
+        },
+    )
+    result["mpa_mode"] = payload.mode
+    result["agent"] = {"id": profile.id, "name": profile.name}
+    result["selected_model"] = {"provider": role.provider, "model": role.model}
+    return result
 
 @app.get("/v1/hermes/runs/{run_id}", tags=["hermes"])
 async def get_hermes_run(

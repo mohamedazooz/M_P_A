@@ -35,10 +35,10 @@ python -m pytest services/control-plane/tests -q
 
 ## Research-backed project plans
 
-- `POST /v1/projects/{project_slug}/plans` creates a draft plan with research notes, source references, priorities, acceptance criteria, and ordered to-do items.
+- `POST /v1/projects/{project_slug}/plans` creates a project-scoped plan (draft status in manual modes; continuous mode starts execution directly) with research notes, source references, priorities, acceptance criteria, and ordered to-do items.
 - `GET /v1/projects/{project_slug}/plans` lists plans scoped to one project.
 - `POST /v1/plans/{plan_id}/approve` records explicit owner approval.
-- `POST /v1/plans/{plan_id}/execute` starts one durable DBOS/OpenHands task and rejects drafts that have not been approved.
+- `POST /v1/plans/{plan_id}/execute` starts one durable DBOS/OpenHands task and in continuous mode executes draft plans directly; other autonomy modes require explicit approval first.
 - `PATCH /v1/plans/{plan_id}/items/{item_id}` updates an individual to-do status.
 - Worker completion/failure/cancellation callbacks update the linked plan lifecycle.
 

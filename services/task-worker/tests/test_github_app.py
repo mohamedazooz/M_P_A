@@ -1,8 +1,12 @@
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
+from pydantic import SecretStr
+
+from mpa_task_worker import activities
 
 from mpa_task_worker.github_app import (
     GitHubAppClient,
@@ -177,3 +181,54 @@ def test_env_example_template_is_allowed() -> None:
             content="OPENROUTER_API_KEY=\\n",
         )
     )
+
+
+def test_github_git_auth_accepts_mounted_private_key_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    key_path = tmp_path / "github-app.pem"
+    key_path.write_text("test-private-key", encoding="utf-8")
+    settings = SimpleNamespace(
+        github_app_id="12345",
+        github_app_installation_id="67890",
+        github_app_private_key=SecretStr(""),
+        github_app_private_key_path=key_path,
+    )
+    monkeypatch.setattr(activities, "get_settings", lambda: settings)
+
+    class FileBackedGitHubAppClient:
+        async def installation_token(self, repository: str) -> str:
+            assert repository == "project"
+            return "short-lived-test-token"
+
+    monkeypatch.setattr(activities, "GitHubAppClient", FileBackedGitHubAppClient)
+
+    result = asyncio.run(
+        activities._github_git_auth_env("https://github.com/acme/project.git")
+    )
+
+    assert result is not None
+    assert result["GIT_CONFIG_COUNT"] == "1"
+    assert result["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraheader"
+    assert "short-lived-test-token" in __import__("base64").b64decode(
+        result["GIT_CONFIG_VALUE_0"].split("basic ", 1)[1]
+    ).decode()
+
+
+def test_github_git_auth_fails_clearly_for_missing_configured_key_file(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    settings = SimpleNamespace(
+        github_app_id="12345",
+        github_app_installation_id="67890",
+        github_app_private_key=SecretStr(""),
+        github_app_private_key_path=tmp_path / "missing.pem",
+    )
+    monkeypatch.setattr(activities, "get_settings", lambda: settings)
+
+    with pytest.raises(RuntimeError, match="private-key file does not exist"):
+        asyncio.run(
+            activities._github_git_auth_env("https://github.com/acme/project.git")
+        )

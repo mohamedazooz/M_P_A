@@ -105,6 +105,8 @@ Run a provider smoke test with `python scripts/smoke_research_mcp.py "your resea
 
 See [OpenRouter and factory setup](docs/OPENROUTER_AND_FACTORY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/AGENT_OPERATING_MODEL.md](docs/AGENT_OPERATING_MODEL.md), and [docs/RESEARCH_AND_AGENT_RUNBOOK.md](docs/RESEARCH_AND_AGENT_RUNBOOK.md) for trust boundaries, memory policy, research workflow, and execution decisions.
 
+See [Kaggle + Hugging Face runtime](docs/KAGGLE_HUGGINGFACE_RUNTIME.md) for private GPU notebook management, HF Inference Providers, private Buckets, token scopes, and artifact-handling rules.
+
 ## Current boundaries
 
 - Docker MCP Gateway lifecycle management is cloned but not yet enabled; the custom M_P_A MCP Bridge is the current narrow policy broker.

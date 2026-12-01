@@ -10,6 +10,7 @@ from .activities import (
     _ensure_repository,
     _report_event,
     publish_task_pull_request,
+    run_independent_review,
     run_repository_test_suite,
 )
 from .config import get_settings
@@ -106,12 +107,14 @@ async def run_repository_tests(repo_path: str) -> dict[str, Any]:
     return await run_repository_test_suite(repo_path)
 
 
-@DBOS.step(
-    timeout_seconds=900,
-    retries_allowed=True,
-    max_attempts=2,
-    interval_seconds=10,
-)
+@DBOS.step(timeout_seconds=1200, retries_allowed=False)
+async def review_coding_diff(
+    payload: dict[str, Any],
+    artifact_path: str,
+    tests: dict[str, Any],
+) -> dict[str, Any]:
+    return await run_independent_review(payload, artifact_path, tests)
+
 async def publish_github_pull_request(
     payload: dict[str, Any], conversation_id: str, summary: str, base_commit: str
 ) -> dict[str, Any]:
@@ -183,6 +186,28 @@ async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
                 task_id,
                 "task.tests_passed",
                 {"command": tests.get("command", "")},
+            )
+
+        # Independent model review is advisory; deterministic test failures
+        # still block PR creation above, and reviewer outages do not erase work.
+        review = await review_coding_diff(payload, str(result["artifact_path"]), tests)
+        result["review"] = review
+        if review.get("status") == "completed":
+            await report_event(
+                task_id,
+                "task.review_completed",
+                {
+                    "run_id": review.get("run_id"),
+                    "model": review.get("model"),
+                    "provider": review.get("provider"),
+                    "summary": str(review.get("summary") or "")[:8000],
+                },
+            )
+        else:
+            await report_event(
+                task_id,
+                "task.review_unavailable",
+                {"reason": review.get("reason", "Independent review unavailable.")},
             )
         pull_request = await publish_github_pull_request(
             payload,

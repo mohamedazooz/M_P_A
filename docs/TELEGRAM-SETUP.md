@@ -27,28 +27,28 @@ The repository compose file already passes both variables to the Hermes containe
 
 ## How to work
 
-For substantial changes, ask Hermes to research official documentation and maintained open-source implementations, create a structured draft plan with references, tasks, priorities, and acceptance criteria, and show you the plan ID. Explicitly approve before execution. Approved plans execute through the existing DBOS workflow and OpenHands worker. No automatic merge or deployment is enabled.
+For substantial changes, ask Hermes to research official documentation and maintained open-source implementations, create a structured plan with references, tasks, priorities, and acceptance criteria, and show you the plan ID. In continuous mode routine project-scoped work starts automatically through the existing DBOS workflow and OpenHands worker. Merge, production deployment, destructive data changes and infrastructure/credential changes still require your explicit decision.
 
 Telegram can also accept voice messages and media supported by the Hermes adapter. Tool progress and final responses are delivered according to the Hermes Telegram display configuration.
 
-## Telegram alerts, alternative solutions, and buttons
+## Telegram alerts and the Mini App
 
-The operations dashboard bot sends proactive Telegram alerts when a task reaches a failure state (`failed`, `tests_failed`, `dispatch_failed`).
+The same single bot handles the conversation and proactive M_P_A notifications.
+Hermes is the only inbound update consumer for chat, voice notes, files and commands.
+The task-worker notifier uses the same TELEGRAM_BOT_TOKEN only to send outbound
+status and incident messages. It does not call getUpdates, setWebhook or deleteWebhook.
 
-Each alert message includes inline action buttons with alternative solutions:
+Set TELEGRAM_HOME_CHANNEL to a numeric private-chat or group ID. For one private
+owner, the notifier can fall back to the single TELEGRAM_ALLOWED_USERS entry.
 
-- 🔄 جرب مرة أخرى — retry the failed task (`alert:retry:<task_id>`).
-- 🧩 قسم إلى مهام أصغر — split the task into smaller sub-tasks (`alert:decompose:<task_id>`).
-- 🗑️ تجاهل هذا التنبيه — dismiss the alert (`alert:dismiss`).
+Failure alerts link directly to the affected task in the existing web app / Mini App.
+Open that task to inspect logs and choose a real action. The previous Retry and
+Decompose buttons were not wired to actual Control Plane operations and have been
+removed rather than displaying a false success response.
 
-The pinned board message also carries an inline button row with a
-`🌐 افتح التطبيق` button that opens the web app (`MPA_WEB_UI_URL`, default
-`http://127.0.0.1:8081`).
-
-When the user taps an alert button, the dashboard answers the callback and
-re-renders the board. The human's next reply or button tap is the choice; the
-agent should then answer in plain language (no raw internal formatting such as
-`Q1` markers or brackets) and proceed with the chosen alternative.
+Configure the Telegram bot Main Mini App / Menu Button in BotFather to the existing
+HTTPS MPA_WEB_UI_URL (currently https://mpa.manhattanschool.net/). The bot must be started by the
+owner at least once before it can send a private chat message.
 
 ## Security and troubleshooting
 

@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_ENV = REPO_ROOT / ".env"
 DEFAULT_COMPOSE = REPO_ROOT / "infra" / "compose.yaml"
 
-ALL_PROFILES = ("assistant", "evidence", "observability", "vps")
+ALL_PROFILES = ("assistant", "evidence", "observability", "telegram", "vps", "backups")
 
 
 def parse_env(path: Path) -> dict[str, str]:
@@ -52,9 +52,17 @@ def value_issues(key: str, value: str) -> list[str]:
     issues: list[str] = []
     if value != value.strip():
         issues.append("leading/trailing whitespace")
+    # Allow Docker-Compose-valid single-quoted Argon2id hashes (with or without escaped $)
+    if key == "MPA_OWNER_PASSWORD_HASH" and value.startswith("'") and value.endswith("'"):
+        inner = value[1:-1]
+        if inner.startswith("$argon2") or inner.startswith("\\$argon2"):
+            return issues
+    # Skip quote check for Argon2id hashes (they contain $ and may be quoted)
     if any(q in value for q in ("'", '"', "\u2018", "\u2019", "\u201c", "\u201d")):
         if "HASH" in key or "SECRET" in key or "KEY" in key or "PASSWORD" in key:
-            issues.append("contains quote characters")
+            # But allow Argon2id hashes which legitimately contain $ and may be quoted
+            if not (key == "MPA_OWNER_PASSWORD_HASH" and (value.startswith("'$argon2") or value.startswith("'\\$argon2") or value.startswith('"$argon2') or value.startswith('"\\$argon2'))):
+                issues.append("contains quote characters")
     if key.endswith("_URL") and value and not value.startswith(("http://", "postgresql")):
         issues.append("URL-like key without a recognized scheme")
     return issues
@@ -64,7 +72,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("env_path", nargs="?", default=str(DEFAULT_ENV))
     parser.add_argument("--compose", default=str(DEFAULT_COMPOSE))
-    parser.add_argument("--profiles", default="assistant", help="comma-separated profiles to check")
+    parser.add_argument("--profiles", default="assistant,telegram,observability,evidence", help="comma-separated profiles to check")
     args = parser.parse_args()
 
     try:

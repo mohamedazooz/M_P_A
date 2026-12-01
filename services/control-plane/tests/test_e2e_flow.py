@@ -55,9 +55,10 @@ async def test_full_control_plane_e2e_journey(monkeypatch, tmp_path) -> None:
     app = main.app
     app.dependency_overrides[get_db_session] = override_db
 
+    monkeypatch.setattr(plans, "get_settings", lambda: _settings_stub(autonomy_mode="ask_at_milestones"))
     monkeypatch.setattr(auth, "get_settings", lambda: _settings_stub())
     monkeypatch.setattr(main, "get_settings", lambda: _settings_stub())
-    monkeypatch.setattr(tasks, "get_settings", lambda: _settings_stub(artifacts_root=tmp_path))
+    monkeypatch.setattr(tasks, "get_settings", lambda: _settings_stub(artifacts_root=tmp_path, openrouter_api_key=SecretStr("synthetic-openrouter-key"), gemini_api_key=SecretStr("synthetic-gemini-key"), hf_token=SecretStr("synthetic-hf-token")))
 
     dispatched: list[str] = []
     cancelled: list[str] = []
@@ -81,7 +82,7 @@ async def test_full_control_plane_e2e_journey(monkeypatch, tmp_path) -> None:
     service = {"Authorization": "Bearer " + SERVICE_TOKEN}
 
     try:
-        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="https://test") as client:
             # --- public surface + auth boundaries ---
             assert (await client.get("/healthz")).status_code == 200
             assert (await client.get("/v1/system/status")).status_code == 401
@@ -198,6 +199,16 @@ async def test_full_control_plane_e2e_journey(monkeypatch, tmp_path) -> None:
             assert plan_list.status_code == 200 and plan_list.json()[0]["status"] == "completed"
 
             # --- direct task lifecycle with idempotency ---
+            configured_role = await client.put(
+                "/v1/models/roles/coding",
+                headers=service,
+                json={
+                    "provider": "openrouter",
+                    "model": "example/coding-model",
+                    "reasoning_effort": "medium",
+                },
+            )
+            assert configured_role.status_code == 200
             task_headers = {**service, "Idempotency-Key": "e2e-task-0001"}
             task_body = {"project_slug": "e2e-project", "prompt": "Add a health endpoint and tests.", "task_type": "coding"}
             created_task = await client.post("/v1/tasks", headers=task_headers, json=task_body)
@@ -269,7 +280,8 @@ async def test_full_control_plane_e2e_journey(monkeypatch, tmp_path) -> None:
                 headers={**service, "Idempotency-Key": "e2e-hermes-1"},
                 json={"input": "Research the topic."},
             )
-            assert hermes.status_code == 503
+            assert hermes.status_code == 409
+            assert "Choose a provider and model" in hermes.json()["detail"]
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         await engine.dispose()

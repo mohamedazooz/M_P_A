@@ -14,6 +14,7 @@ from .auth import require_api_token, require_authenticated_read, require_authent
 from .database import SessionLocal, get_db_session
 from .config import get_settings
 from .models import Project, ProjectMemory, ProjectPlan, Task, TaskEvent
+from .model_roles import get_model_role
 from .schemas import ProjectCreate, ProjectMemoryCreate, ProjectMemoryView, ProjectView, TaskCreate, TaskEventCreate, TaskEventView, TaskView
 from .queue_client import cancel_task_job, start_task_job
 
@@ -53,6 +54,19 @@ async def _dispatch_task(task: Task, project: Project, session: AsyncSession) ->
         "task_type": task.task_type,
         "prompt": task.prompt,
     }
+    coding_role = await get_model_role(session, "coding")
+    if not coding_role.provider or not coding_role.model:
+        raise HTTPException(status_code=409, detail="Choose a provider and model for the Coding role in Settings before starting a coding task.")
+    provider_settings = get_settings()
+    if coding_role.provider == "openrouter" and not provider_settings.openrouter_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured on the server.")
+    if coding_role.provider == "gemini" and not provider_settings.gemini_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured on the server.")
+    if coding_role.provider == "huggingface" and not provider_settings.hf_token.get_secret_value():
+        raise HTTPException(status_code=503, detail="HF_TOKEN is not configured on the server.")
+    payload["llm_model"] = coding_role.model
+    payload["reasoning_effort"] = coding_role.reasoning_effort
+    payload["llm_provider"] = coding_role.provider
     try:
         await start_task_job(payload, task.workflow_id)
         task.status = "queued"

@@ -69,3 +69,32 @@ async def test_start_run_rejects_invalid_idempotency_key() -> None:
     with pytest.raises(HTTPException) as exc_info:
         await client.start_run(HermesRunRequest(input="hello"), idempotency_key="")
     assert exc_info.value.status_code == 400
+@pytest.mark.asyncio
+async def test_start_run_applies_selected_model_profile(monkeypatch) -> None:
+    monkeypatch.setattr(hermes_proxy.httpx, "AsyncClient", FakeAsyncClient)
+    settings = SimpleNamespace(
+        hermes_api_server_url="http://hermes:8642",
+        hermes_api_server_key=SecretStr("hermes-server-key"),
+    )
+    client = HermesGatewayClient(settings)
+
+    await client.start_run(
+        HermesRunRequest(
+            input="Inspect the current repository",
+            project_slug="mpa",
+            mode="chat",
+        ),
+        idempotency_key="req-model-role-001",
+        model_profile={
+            "provider": "openrouter",
+            "model": "z-ai/glm-5.3-flash",
+            "reasoning_effort": "high",
+        },
+    )
+
+    request = FakeAsyncClient.last_request
+    assert request["json"]["provider"] == "openrouter"
+    assert request["json"]["model"] == "z-ai/glm-5.3-flash"
+    assert request["json"]["model_options"] == {"reasoning_effort": "high"}
+    assert "mode" not in request["json"]
+    assert "project_slug" not in request["json"]

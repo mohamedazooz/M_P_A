@@ -1,10 +1,6 @@
 {$MPA_DOMAIN} {
 	encode gzip
 
-	handle /telegram/webhook* {
-		reverse_proxy telegram-dashboard:8090
-	}
-
 	handle {
 		reverse_proxy web:80
 	}

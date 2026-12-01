@@ -382,3 +382,83 @@ audio { width: 100%; height: 30px; opacity: .65; }
 .message-markdown tr:nth-child(even) td { background:#0b1727; }
 .message-markdown hr { border:0;border-top:1px solid #2a3d57;margin:16px 0; }
 .message-markdown input[type="checkbox"] { accent-color:#73d6aa; }
+
+
+/* Five-role model registry */
+.models-panel { padding:20px; min-width:0; }
+.models-heading { display:flex; align-items:flex-start; justify-content:space-between; gap:16px; margin-bottom:16px; }
+.models-heading h2 { margin:3px 0 7px; color:#eef4ff; font-size:22px; }
+.models-heading .muted { max-width:680px; font-size:12px; line-height:1.6; }
+.model-catalog-search { display:flex; gap:9px; margin:16px 0; }
+.model-catalog-search input { flex:1; min-width:0; }
+.model-role-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+.model-role-card { min-width:0; padding:15px; border:1px solid #293d59; border-radius:13px; background:linear-gradient(155deg,#101f32,#0b1625); }
+.model-role-card-head { display:flex; align-items:flex-start; justify-content:space-between; margin-bottom:14px; }
+.model-role-card-head h3 { margin:4px 0 0; color:#e5eefc; font-size:15px; }
+.model-provider { color:#7f9fc7; font-size:9px; font-weight:850; letter-spacing:.12em; }
+.model-role-dot { color:#70d7a9; font-size:12px; }
+.model-role-card label { display:block; margin:10px 0 5px; color:#a9bbd3; font-size:10px; font-weight:750; }
+.model-role-card input,.model-role-card select,.model-catalog-search input { width:100%; min-width:0; padding:10px 11px; border:1px solid #304663; border-radius:8px; background:#091525; color:#dce8f7; font-size:11px; }
+.model-role-card input { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+.model-role-description { min-height:38px; margin:11px 0; color:#8fa3bd; font-size:10px; line-height:1.55; }
+.model-role-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.model-role-actions button { font-size:10px; padding:8px 11px; }
+.model-test-result { margin:9px 0 0; color:#9fe0bf; font-size:10px; line-height:1.5; overflow-wrap:anywhere; }
+.model-updated { display:block; margin-top:8px; color:#7186a1; font-size:9px; }
+.model-catalog-list { margin-top:16px; padding:13px; border:1px solid #263a54; border-radius:12px; background:#0b1625; }
+.model-catalog-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:9px 3px; border-top:1px solid #1d2e45; }
+.model-catalog-row > span { display:flex; flex-direction:column; gap:4px; min-width:0; }
+.model-catalog-row strong { color:#dce7f6; font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.model-catalog-row small { color:#8195b0; font-size:9px; overflow-wrap:anywhere; }
+.model-catalog-row button { flex-shrink:0; padding:7px 9px; font-size:9px; }
+.composer-routing { display:flex; align-items:center; gap:7px; }
+.composer-routing label { color:#8195b0; font-size:9px; white-space:nowrap; }
+.composer-routing select { max-width:180px; padding:7px 9px; border:1px solid #314765; border-radius:8px; background:#0a1727; color:#cbd9ec; font-size:10px; }
+@media(max-width:760px) {
+  .model-role-grid { grid-template-columns:1fr; }
+  .models-heading { flex-direction:column; }
+  .model-catalog-search { flex-direction:column; }
+  .model-catalog-row { align-items:flex-start; flex-direction:column; }
+  .composer-routing { width:100%; justify-content:flex-end; }
+  .composer-routing select { flex:1; max-width:220px; }
+}
+
+/* Telegram Mini App edge-to-edge viewport insets. */
+body { padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+
+/* Full-control workspace: Skills, projects and external runtime tools */
+.tools-panel { padding:18px; min-width:0; display:flex; flex-direction:column; gap:16px; }
+.tools-section { border-top:1px solid #26364c; padding-top:15px; }
+.tools-section > p { line-height:1.6; }
+.tool-card,.tool-form { min-width:0; border:1px solid #2a3b54; border-radius:12px; background:#0c1727; padding:14px; margin:9px 0; }
+.tool-card h3,.tool-form h3 { margin:0 0 10px; color:#e0eaff; font-size:13px; }
+.tool-card p { font-size:11px; line-height:1.6; }
+.tool-card-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.tool-card-head > div { display:flex; flex-direction:column; gap:5px; min-width:0; }
+.tool-card-head strong { font-size:13px; color:#e2ebf9; }
+.tool-card-head small { color:#8195b3; font-size:10px; }
+.tool-card details { margin:9px 0; color:#a7b9d4; font-size:11px; }
+.tool-card details summary { cursor:pointer; }
+.tool-card pre,.integration-output pre { max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; border:1px solid #22334b; border-radius:8px; background:#07101c; color:#c4d3e8; font-size:10px; line-height:1.55; }
+.tool-actions { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+.tool-actions button { font-size:11px; }
+.tool-form { display:flex; flex-direction:column; gap:10px; }
+.tool-form label,.tool-card label { display:flex; flex-direction:column; gap:6px; color:#9eb1cf; font-size:10px; font-weight:700; }
+.tool-form input,.tool-form textarea,.tool-form select,.tool-card input,.tool-card select { width:100%; min-width:0; color:#e6efff; background:#081321; border:1px solid #2b3e59; border-radius:8px; padding:9px 10px; font-size:11px; }
+.tool-form textarea { resize:vertical; line-height:1.5; }
+.tool-form-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.integration-status-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.integration-status-grid > div { min-width:0; display:flex; flex-direction:column; gap:6px; padding:10px; border:1px solid #26364c; border-radius:9px; background:#101d2e; }
+.integration-status-grid strong { color:#c9d8ee; font-size:10px; }
+.integration-status-grid span { color:#8fa4c1; font-size:10px; line-height:1.5; overflow-wrap:anywhere; }
+.integration-tool-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.integration-tool-grid .tool-card { display:flex; flex-direction:column; gap:10px; }
+.integration-output { border:1px solid #26364c; background:#0c1727; border-radius:10px; padding:12px; }
+.integration-output summary { cursor:pointer; color:#a9c3e9; font-size:11px; font-weight:700; }
+.switch-control,.agent-enabled-control { display:flex !important; flex-direction:row !important; align-items:center; gap:8px !important; color:#a9bbd4 !important; font-size:10px !important; }
+.switch-control input,.agent-enabled-control input { width:15px !important; height:15px; accent-color:#79a3fa; }
+@media(max-width:760px) {
+ .tool-form-grid,.integration-tool-grid { grid-template-columns:1fr; }
+ .integration-status-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .tool-card-head { flex-direction:column; }
+}

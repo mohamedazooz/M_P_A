@@ -16,6 +16,7 @@ const TranscriptMessage = memo(function TranscriptMessage({ item }: { item: Tran
   );
 });
 type RunEvent = { event: string; data: string; time: string };
+type SubagentTask = { id: string; run_id: string; name: string; prompt: string; status: "running" | "completed" | "failed"; summary: string; updated_at: string };
 type ProjectOption = { slug: string; name: string };
 type TaskRow = { id: string; project_slug: string; status: string; created_at: string };
 type ProjectPlan = { id: string; project_slug: string; title: string; summary: string; research_summary: string; references: Array<Record<string, unknown>>; items: Array<{ id: string; title: string; description?: string; priority?: string; status: string; acceptance_criteria?: string[] }>; status: string; execution_task_id?: string | null; created_at?: string | null };
@@ -23,6 +24,17 @@ type CodingTask = { id: string; project_slug: string; prompt: string; status: st
 type TaskArtifact = { task_id: string; project_slug?: string; final_response?: string; git_diff?: Record<string, unknown> | string; git_changes?: Array<{ path?: string; status?: string }>; changed_files?: number; base_commit?: string };
 type HermesRunHistory = { run_id: string; status: string; created_at: string; project_slug: string };
 type ChatSession = { id: string; title: string; project_slug: string; updated_at: string; transcript: TranscriptItem[]; run_history: HermesRunHistory[] };
+type ModelRoleName = "chat" | "inspection" | "planning" | "coding" | "review";
+type ModelProvider = "" | "openrouter" | "gemini" | "huggingface";
+type AgentModeName = "chat" | "plan_execute";
+type AgentProfileRow = { id: string; name: string; description: string; instructions: string; model_role: ModelRoleName; capabilities: string[]; enabled: boolean; updated_at?: string | null };
+type SkillRow = { id: string; name: string; description: string; instructions: string; mode: "both" | "chat" | "plan_execute"; enabled: boolean; updated_at?: string | null };
+type IntegrationStatus = { kaggle_configured: boolean; huggingface_configured: boolean; kaggle_cli_installed: boolean; hf_cli_installed: boolean; n8n_configured: boolean; providers: Record<string, boolean> };
+type AgentModeRow = { mode: AgentModeName; label: string; agent_id: string; agent_name: string };
+type AgentConfig = { profiles: AgentProfileRow[]; modes: Record<AgentModeName, AgentModeRow> };
+type ModelRoleRow = { role: ModelRoleName; label: string; provider: ModelProvider; model: string; reasoning_effort: "none" | "minimal" | "low" | "medium" | "high" | "xhigh"; configured: boolean; updated_at?: string | null };
+type ProviderReadiness = { openrouter: { configured: boolean }; gemini: { configured: boolean }; huggingface: { configured: boolean } };
+type ModelCatalogEntry = { id: string; name: string; context_length?: number; prompt_price_per_token?: string; completion_price_per_token?: string; supported_parameters?: string[] };
 type SystemStatus = {
   overall: string;
   checked_at: string;
@@ -32,6 +44,11 @@ type SystemStatus = {
   realtime: { ready: boolean; model: string };
   worker: { concurrency: number };
 };
+
+const API_BASE = import.meta.env.BASE_URL.replace(/\/+$/, "");
+function apiUrl(path: string): string {
+  return API_BASE + path;
+}
 
 async function responseError(response: Response): Promise<string> {
   try {
@@ -57,7 +74,7 @@ function waitForIceGatheringComplete(pc: RTCPeerConnection): Promise<void> {
 
 export default function App() {
   const [authState, setAuthState] = useState<"checking" | "anonymous" | "authenticated">("checking");
-  const [activePage, setActivePage] = useState<"chat" | "runs" | "activity" | "review" | "plans" | "reasoning" | "system">("chat");
+  const [activePage, setActivePage] = useState<"chat" | "runs" | "activity" | "review" | "plans" | "reasoning" | "system" | "models" | "agents" | "tools">("chat");
   const [correctionText, setCorrectionText] = useState("");
   const [password, setPassword] = useState("");
   const [csrf, setCsrf] = useState("");
@@ -72,6 +89,7 @@ export default function App() {
   const [runId, setRunId] = useState("");
   const [runStatus, setRunStatus] = useState("idle");
   const [runEvents, setRunEvents] = useState<RunEvent[]>([]);
+  const [subagentTasks, setSubagentTasks] = useState<SubagentTask[]>([]);
   const [taskId, setTaskId] = useState("");
   const [taskStatus, setTaskStatus] = useState("idle");
   const [taskEvents, setTaskEvents] = useState<RunEvent[]>([]);
@@ -82,6 +100,47 @@ export default function App() {
   const [runHistory, setRunHistory] = useState<HermesRunHistory[]>([]);
   const [pullRequestUrl, setPullRequestUrl] = useState("");
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
+  const [modelRoles, setModelRoles] = useState<ModelRoleRow[]>([]);
+  const [providerReadiness, setProviderReadiness] = useState<ProviderReadiness | null>(null);
+  const [catalogTargetRole, setCatalogTargetRole] = useState<ModelRoleName>("chat");
+  const [selectedMode, setSelectedMode] = useState<AgentModeName>("chat");
+  const [agentConfig, setAgentConfig] = useState<AgentConfig | null>(null);
+  const [skills, setSkills] = useState<SkillRow[]>([]);
+  const [skillDraftId, setSkillDraftId] = useState("");
+  const [skillDraftName, setSkillDraftName] = useState("");
+  const [skillDraftDescription, setSkillDraftDescription] = useState("");
+  const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
+  const [skillDraftMode, setSkillDraftMode] = useState<SkillRow["mode"]>("both");
+  const [skillBusy, setSkillBusy] = useState(false);
+  const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
+  const [integrationBusy, setIntegrationBusy] = useState("");
+  const [integrationOutput, setIntegrationOutput] = useState("");
+  const [kaggleNotebookPath, setKaggleNotebookPath] = useState("");
+  const [kaggleKernelRef, setKaggleKernelRef] = useState("");
+  const [kaggleDestinationPath, setKaggleDestinationPath] = useState("artifacts/kaggle");
+  const [kaggleAccelerator, setKaggleAccelerator] = useState("");
+  const [kaggleSaveOnly, setKaggleSaveOnly] = useState(true);
+  const [hfBucketRef, setHfBucketRef] = useState("");
+  const [hfBucketUri, setHfBucketUri] = useState("");
+  const [hfLocalPath, setHfLocalPath] = useState("");
+  const [hfDirection, setHfDirection] = useState<"upload" | "download">("upload");
+  const [hfDryRun, setHfDryRun] = useState(true);
+  const [newProjectSlug, setNewProjectSlug] = useState("");
+  const [newProjectName, setNewProjectName] = useState("");
+  const [newProjectRepository, setNewProjectRepository] = useState("");
+  const [newProjectBranch, setNewProjectBranch] = useState("main");
+  const [projectBusy, setProjectBusy] = useState(false);
+  const [agentConfigBusy, setAgentConfigBusy] = useState("");
+  const [newAgentId, setNewAgentId] = useState("");
+  const [newAgentName, setNewAgentName] = useState("");
+  const [newAgentDescription, setNewAgentDescription] = useState("");
+  const [newAgentInstructions, setNewAgentInstructions] = useState("");
+  const [newAgentModelRole, setNewAgentModelRole] = useState<ModelRoleName>("inspection");
+  const [modelCatalogQuery, setModelCatalogQuery] = useState("");
+  const [modelCatalog, setModelCatalog] = useState<ModelCatalogEntry[]>([]);
+  const [modelBusyRole, setModelBusyRole] = useState<ModelRoleName | "">("");
+  const [modelTestResults, setModelTestResults] = useState<Record<string, string>>({});
+  const [modelError, setModelError] = useState("");
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
@@ -107,7 +166,7 @@ export default function App() {
     if (!slug) { setProjectPlans([]); return; }
     setPlansLoading(true);
     try {
-      const response = await fetch("/v1/projects/" + encodeURIComponent(slug) + "/plans", { credentials: "same-origin" });
+      const response = await fetch(apiUrl("/v1/projects/") + encodeURIComponent(slug) + "/plans", { credentials: "same-origin" });
       if (!response.ok) throw new Error(await responseError(response));
       setProjectPlans(await response.json() as ProjectPlan[]);
     } catch (err) { setError(err instanceof Error ? err.message : "Unable to load project plans."); }
@@ -116,11 +175,311 @@ export default function App() {
 
   useEffect(() => { transcriptEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [transcript]);
 
+  const loadModelRoles = useCallback(async () => {
+    try {
+      const [rolesResponse, providersResponse] = await Promise.all([
+        fetch(apiUrl("/v1/models/roles"), { credentials: "same-origin" }),
+        fetch(apiUrl("/v1/models/providers"), { credentials: "same-origin" }),
+      ]);
+      if (!rolesResponse.ok) throw new Error(await responseError(rolesResponse));
+      if (!providersResponse.ok) throw new Error(await responseError(providersResponse));
+      const result = await rolesResponse.json() as { roles?: ModelRoleRow[] };
+      const providers = await providersResponse.json() as { providers?: ProviderReadiness };
+      setModelRoles(Array.isArray(result.roles) ? result.roles : []);
+      setProviderReadiness(providers.providers || null);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to load model settings.");
+    }
+  }, []);
+
+  const updateModelDraft = useCallback((role: ModelRoleName, field: "provider" | "model" | "reasoning_effort", value: string) => {
+    setModelRoles((items) => items.map((item) => item.role === role ? { ...item, [field]: value, configured: false, ...(field === "provider" ? { model: "" } : {}) } as ModelRoleRow : item));
+    if (field === "provider") setModelCatalog([]);
+  }, []);
+const saveModelRole = useCallback(async (role: ModelRoleName) => {
+    const current = modelRoles.find((item) => item.role === role);
+    if (!current) return;
+    setModelBusyRole(role);
+    setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/models/roles/") + role, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          provider: current.provider,
+          model: current.model.trim(),
+          reasoning_effort: current.reasoning_effort,
+        }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = await response.json() as ModelRoleRow;
+      setModelRoles((items) => items.map((item) => item.role === role ? saved : item));
+      setModelTestResults((items) => ({ ...items, [role]: "Saved. Test the model before relying on it." }));
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to save model settings.");
+    } finally {
+      setModelBusyRole("");
+    }
+  }, [csrf, modelRoles]);
+
+  const searchModelCatalog = useCallback(async () => {
+    setModelError("");
+    try {
+      const target = modelRoles.find((item) => item.role === catalogTargetRole);
+      if (!target?.provider) throw new Error("Choose a provider for the target role first.");
+      const query = modelCatalogQuery.trim();
+      const response = await fetch(apiUrl("/v1/models/catalog") + "?provider=" + target.provider + "&limit=40" + (query ? "&query=" + encodeURIComponent(query) : ""), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as { models?: ModelCatalogEntry[] };
+      setModelCatalog(Array.isArray(result.models) ? result.models : []);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to search the selected provider's models.");
+    }
+  }, [catalogTargetRole, modelCatalogQuery, modelRoles]);
+const testModelRole = useCallback(async (role: ModelRoleName) => {
+    setModelBusyRole(role);
+    setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/models/roles/") + role + "/test", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "X-CSRF-Token": csrf },
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json() as { status: string; tool_calling: boolean; latency_ms: number; usage: { total_tokens?: number | null }; model: string };
+      const statusText = result.status === "passed" ? "Tool calling passed" : "Connected; tool calling not confirmed";
+      const tokenText = result.usage?.total_tokens == null ? "" : " · " + result.usage.total_tokens + " tokens";
+      setModelTestResults((items) => ({ ...items, [role]: statusText + " · " + result.latency_ms + " ms" + tokenText + " · " + result.model }));
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Model test failed.");
+      setModelTestResults((items) => ({ ...items, [role]: "Test failed" }));
+    } finally {
+      setModelBusyRole("");
+    }
+  }, [csrf]);
+
+  const loadAgentConfig = useCallback(async () => {
+    try {
+      const response = await fetch(apiUrl("/v1/agents/config"), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(await responseError(response));
+      setAgentConfig(await response.json() as AgentConfig);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to load agent settings.");
+    }
+  }, []);
+
+  const loadSkills = useCallback(async () => {
+    try {
+      const response = await fetch(apiUrl("/v1/skills"), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(await responseError(response));
+      const rows = await response.json();
+      setSkills(Array.isArray(rows) ? rows as SkillRow[] : []);
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Unable to load skills."); }
+  }, []);
+
+  const loadIntegrationStatus = useCallback(async () => {
+    try {
+      const response = await fetch(apiUrl("/v1/integrations/status"), { credentials: "same-origin" });
+      if (!response.ok) throw new Error(await responseError(response));
+      setIntegrationStatus(await response.json() as IntegrationStatus);
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Unable to load integration status."); }
+  }, []);
+
+  const saveSkill = useCallback(async (skill?: SkillRow) => {
+    const id = (skill?.id || skillDraftId).trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+    const name = (skill?.name || skillDraftName).trim();
+    const description = (skill?.description || skillDraftDescription).trim();
+    const instructions = (skill?.instructions || skillDraftInstructions).trim();
+    const mode = skill?.mode || skillDraftMode;
+    const enabled = skill?.enabled ?? true;
+    if (!id || !name || instructions.length < 20) { setModelError("Enter a skill ID, name and at least 20 characters of instructions."); return; }
+    setSkillBusy(true); setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/skills") + (skill ? "/" + encodeURIComponent(id) : ""), {
+        method: skill ? "PUT" : "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ ...(skill ? {} : { id }), name, description, instructions, mode, enabled }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = await response.json() as SkillRow;
+      setSkills((items) => skill ? items.map((item) => item.id === id ? saved : item) : [...items, saved].sort((a,b) => a.name.localeCompare(b.name)));
+      if (!skill) {
+        setSkillDraftId(""); setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions(""); setSkillDraftMode("both");
+      }
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Unable to save skill."); }
+    finally { setSkillBusy(false); }
+  }, [csrf, skillDraftDescription, skillDraftId, skillDraftInstructions, skillDraftMode, skillDraftName]);
+
+  const toggleSkill = useCallback(async (skill: SkillRow, enabled: boolean) => {
+    await saveSkill({ ...skill, enabled });
+  }, [saveSkill]);
+
+  const deleteSkill = useCallback(async (skillId: string) => {
+    if (!window.confirm("Delete this skill permanently? Existing runs are not changed.")) return;
+    setSkillBusy(true);
+    try {
+      const response = await fetch(apiUrl("/v1/skills/") + encodeURIComponent(skillId), {
+        method: "DELETE", credentials: "same-origin", headers: { "X-CSRF-Token": csrf },
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      setSkills((items) => items.filter((item) => item.id !== skillId));
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Unable to delete skill."); }
+    finally { setSkillBusy(false); }
+  }, [csrf]);
+
+  const runIntegrationAction = useCallback(async (name: string, path: string, payload?: Record<string, unknown>) => {
+    setIntegrationBusy(name); setIntegrationOutput(""); setModelError("");
+    try {
+      const response = await fetch(apiUrl(path), {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify(payload ?? {}),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const result = await response.json();
+      setIntegrationOutput(JSON.stringify(result, null, 2));
+      if (name === "Kaggle kernels") await loadIntegrationStatus();
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Integration operation failed."); }
+    finally { setIntegrationBusy(""); }
+  }, [csrf, loadIntegrationStatus]);
+
+  const createProject = useCallback(async (event: FormEvent) => {
+    event.preventDefault();
+    if (!newProjectSlug.trim() || !newProjectName.trim() || !newProjectRepository.trim()) return;
+    setProjectBusy(true); setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/projects"), {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ slug: newProjectSlug.trim().toLowerCase(), name: newProjectName.trim(), repository_url: newProjectRepository.trim(), default_branch: newProjectBranch.trim() || "main" }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = await response.json() as ProjectOption;
+      setProjects((items) => [...items.filter((item) => item.slug !== saved.slug), saved].sort((a,b) => a.name.localeCompare(b.name)));
+      const session: ChatSession = { id: crypto.randomUUID(), title: "New chat", project_slug: saved.slug, updated_at: new Date().toISOString(), transcript: [], run_history: [] };
+      setSessions((items) => [session, ...items]);
+      selectedSessionRef.current = session.id;
+      setSelectedSessionId(session.id);
+      setProjectSlug(saved.slug);
+      setTranscript([]); setRunHistory([]); setRunEvents([]); setRunId(""); setRunStatus("idle"); setActivePage("chat");
+      setNewProjectSlug(""); setNewProjectName(""); setNewProjectRepository(""); setNewProjectBranch("main");
+    } catch (err) { setModelError(err instanceof Error ? err.message : "Unable to register project."); }
+    finally { setProjectBusy(false); }
+  }, [csrf, newProjectBranch, newProjectName, newProjectRepository, newProjectSlug]);
+
+  const updateAgentModeDraft = useCallback((mode: AgentModeName, agentId: string) => {
+    setAgentConfig((current) => current ? {
+      ...current,
+      modes: { ...current.modes, [mode]: { ...current.modes[mode], agent_id: agentId } },
+    } : current);
+  }, []);
+
+  const saveAgentMode = useCallback(async (mode: AgentModeName) => {
+    const current = agentConfig?.modes[mode];
+    if (!current?.agent_id) return;
+    setAgentConfigBusy("mode:" + mode);
+    setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/agents/modes/") + mode, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ agent_id: current.agent_id }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = await response.json() as AgentModeRow;
+      setAgentConfig((value) => value ? { ...value, modes: { ...value.modes, [mode]: saved } } : value);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to save the selected agent.");
+    } finally {
+      setAgentConfigBusy("");
+    }
+  }, [agentConfig, csrf]);
+
+  const updateAgentProfileDraft = useCallback((profileId: string, field: "name" | "description" | "instructions" | "model_role" | "enabled", value: string | boolean) => {
+    setAgentConfig((current) => current ? {
+      ...current,
+      profiles: current.profiles.map((profile) => profile.id === profileId ? { ...profile, [field]: value } : profile),
+    } : current);
+  }, []);
+
+  const saveAgentProfile = useCallback(async (profileId: string) => {
+    const profile = agentConfig?.profiles.find((item) => item.id === profileId);
+    if (!profile) return;
+    setAgentConfigBusy("profile:" + profileId);
+    setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/agents/profiles/") + profileId, {
+        method: "PUT",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          name: profile.name.trim(),
+          description: profile.description.trim(),
+          instructions: profile.instructions.trim(),
+          model_role: profile.model_role,
+          enabled: profile.enabled,
+        }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const saved = await response.json() as AgentProfileRow;
+      setAgentConfig((value) => value ? {
+        ...value,
+        profiles: value.profiles.map((item) => item.id === profileId ? saved : item),
+      } : value);
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to save the agent instructions.");
+    } finally {
+      setAgentConfigBusy("");
+    }
+  }, [agentConfig, csrf]);
+  const createAgentProfile = useCallback(async () => {
+    const id = newAgentId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+    if (!id || !newAgentName.trim() || newAgentInstructions.trim().length < 20) {
+      setModelError("Enter an agent ID, name and at least 20 characters of instructions.");
+      return;
+    }
+    setAgentConfigBusy("create");
+    setModelError("");
+    try {
+      const response = await fetch(apiUrl("/v1/agents/profiles"), {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({
+          id,
+          name: newAgentName.trim(),
+          description: newAgentDescription.trim(),
+          instructions: newAgentInstructions.trim(),
+          model_role: newAgentModelRole,
+          capabilities: ["all_configured_tools", "mcp", "project_memory", "subagents", "task_tracking"],
+        }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+      const created = await response.json() as AgentProfileRow;
+      setAgentConfig((current) => current ? { ...current, profiles: [...current.profiles, created] } : current);
+      setNewAgentId("");
+      setNewAgentName("");
+      setNewAgentDescription("");
+      setNewAgentInstructions("");
+      setModelError("");
+    } catch (err) {
+      setModelError(err instanceof Error ? err.message : "Unable to create agent profile.");
+    } finally {
+      setAgentConfigBusy("");
+    }
+  }, [csrf, newAgentDescription, newAgentId, newAgentInstructions, newAgentModelRole, newAgentName]);
   const addTranscript = useCallback((role: TranscriptItem["role"], text: string) => {
     if (!text.trim()) return;
     setTranscript((items) => [...items.slice(-99), { role, text }]);
   }, []);
 
+  useEffect(() => {
+    if (authState === "authenticated") {
+      void loadModelRoles(); void loadAgentConfig(); void loadSkills(); void loadIntegrationStatus();
+    }
+  }, [authState, loadModelRoles, loadAgentConfig, loadSkills, loadIntegrationStatus]);
   const addSessionTranscript = useCallback((sessionId: string, role: TranscriptItem["role"], text: string, append = false) => {
     if (!text.trim()) return;
     const update = (items: TranscriptItem[]) => {
@@ -138,18 +497,9 @@ export default function App() {
 
   useEffect(() => { if (authState === "authenticated" && projectSlug) void loadProjectPlans(projectSlug); }, [authState, projectSlug, loadProjectPlans]);
 
-  const approvePlan = useCallback(async (planId: string) => {
-    try {
-      const response = await fetch("/v1/plans/" + encodeURIComponent(planId) + "/approve", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf } });
-      if (!response.ok) throw new Error(await responseError(response));
-      const updated = await response.json() as ProjectPlan;
-      setProjectPlans((items) => items.map((item) => item.id === updated.id ? updated : item));
-    } catch (err) { setError(err instanceof Error ? err.message : "Unable to approve plan."); }
-  }, [csrf]);
-
   const updatePlanItem = useCallback(async (planId: string, itemId: string, status: string) => {
     try {
-      const response = await fetch("/v1/plans/" + encodeURIComponent(planId) + "/items/" + encodeURIComponent(itemId), {
+      const response = await fetch(apiUrl("/v1/plans/") + encodeURIComponent(planId) + "/items/" + encodeURIComponent(itemId), {
         method: "PATCH",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
@@ -163,7 +513,7 @@ export default function App() {
 
   const executePlan = useCallback(async (planId: string) => {
     try {
-      const response = await fetch("/v1/plans/" + encodeURIComponent(planId) + "/execute", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf } });
+      const response = await fetch(apiUrl("/v1/plans/") + encodeURIComponent(planId) + "/execute", { method: "POST", credentials: "same-origin", headers: { "X-CSRF-Token": csrf } });
       if (!response.ok) throw new Error(await responseError(response));
       const result = await response.json();
       const updated = result.plan as ProjectPlan;
@@ -178,7 +528,7 @@ export default function App() {
     eventAbortRef.current.set(id, controller);
     if (selectedSessionRef.current === sessionId) setRunStatus("streaming");
     try {
-      const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(id) + "/events", {
+      const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(id) + "/events", {
         credentials: "same-origin",
         signal: controller.signal,
       });
@@ -202,6 +552,41 @@ export default function App() {
             let parsedEvent: Record<string, unknown> = {};
             try { parsedEvent = JSON.parse(data) as Record<string, unknown>; } catch { /* Keep raw event below. */ }
             const eventName = typeof parsedEvent.event === "string" ? parsedEvent.event : sseEventName;
+            const childToolName = String(parsedEvent.tool ?? parsedEvent.tool_name ?? "");
+            const childEventName = eventName.toLowerCase();
+            const isDelegationTool = /delegate|subagent|spawn.*agent/i.test(childToolName);
+            const isChildEvent = childEventName.includes("subagent") || childEventName.includes("delegation");
+            if (isChildEvent || (isDelegationTool && (childEventName.includes("tool.started") || childEventName.includes("tool.completed")))) {
+              let toolInput: Record<string, unknown> = {};
+              const rawInput = parsedEvent.arguments ?? parsedEvent.input;
+              if (typeof rawInput === "string") {
+                try { toolInput = JSON.parse(rawInput) as Record<string, unknown>; } catch { /* Keep prompt summary raw. */ }
+              } else if (rawInput && typeof rawInput === "object") {
+                toolInput = rawInput as Record<string, unknown>;
+              }
+              const childId = String(parsedEvent.delegation_id ?? parsedEvent.subagent_id ?? parsedEvent.task_id ?? parsedEvent.child_id ?? parsedEvent.id ?? (childToolName + ":" + String(parsedEvent.name ?? toolInput.name ?? "child")));
+              const childName = String(parsedEvent.agent_name ?? parsedEvent.subagent ?? parsedEvent.name ?? toolInput.agent ?? toolInput.name ?? childToolName ?? "Subagent");
+              const childPrompt = String(parsedEvent.prompt ?? parsedEvent.task ?? parsedEvent.description ?? toolInput.task ?? toolInput.prompt ?? toolInput.description ?? "");
+              const rawSummary = parsedEvent.summary ?? parsedEvent.result ?? parsedEvent.output ?? parsedEvent.preview ?? "";
+              const isFailed = childEventName.includes("fail") || childEventName.includes("error");
+              const isComplete = childEventName.includes("complete") || childEventName.includes("finish") || childEventName.includes("done");
+              const childStatus: SubagentTask["status"] = isFailed ? "failed" : isComplete ? "completed" : "running";
+              setSubagentTasks((items) => {
+                const existing = items.find((item) => item.run_id === id && item.id === childId);
+                const updated: SubagentTask = {
+                  id: childId,
+                  run_id: id,
+                  name: childName || existing?.name || "Subagent",
+                  prompt: childPrompt || existing?.prompt || "",
+                  status: childStatus,
+                  summary: String(rawSummary || existing?.summary || "").slice(0, 1200),
+                  updated_at: new Date().toISOString(),
+                };
+                return existing
+                  ? items.map((item) => item.run_id === id && item.id === childId ? updated : item)
+                  : [...items.slice(-79), updated];
+              });
+            }
             if (eventName === "response.output_text.delta" || eventName === "message.delta") {
               const delta = String(parsedEvent.text ?? parsedEvent.delta ?? parsedEvent.content ?? "");
               if (delta) {
@@ -279,7 +664,7 @@ export default function App() {
     taskAbortRef.current = controller;
     setTaskStatus("streaming");
     try {
-      const response = await fetch("/v1/tasks/" + encodeURIComponent(id) + "/events?after_id=" + afterId, {
+      const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/events?after_id=" + afterId, {
         credentials: "same-origin",
         signal: controller.signal,
       });
@@ -345,7 +730,7 @@ export default function App() {
               setTaskStatus(terminal);
               setCodingTasks((items) => items.map((item) => item.id === id ? { ...item, status: terminal } : item));
               if (terminal === "completed") {
-                void fetch("/v1/tasks/" + encodeURIComponent(id) + "/artifact", { credentials: "same-origin" })
+                void fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/artifact", { credentials: "same-origin" })
                   .then(async (response) => response.ok ? await response.json() as TaskArtifact : null)
                   .then((artifact) => { if (artifact) setTaskArtifact(artifact); })
                   .catch(() => undefined);
@@ -380,9 +765,9 @@ export default function App() {
     setArtifactLoading(true);
     try {
       const [taskResponse, historyResponse, artifactResponse] = await Promise.all([
-        fetch("/v1/tasks/" + encodeURIComponent(id), { credentials: "same-origin" }),
-        fetch("/v1/tasks/" + encodeURIComponent(id) + "/events/recent?after_id=0&limit=100", { credentials: "same-origin" }),
-        fetch("/v1/tasks/" + encodeURIComponent(id) + "/artifact", { credentials: "same-origin" }),
+        fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id), { credentials: "same-origin" }),
+        fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/events/recent?after_id=0&limit=100", { credentials: "same-origin" }),
+        fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/artifact", { credentials: "same-origin" }),
       ]);
       if (!taskResponse.ok) throw new Error(await responseError(taskResponse));
       const task = await taskResponse.json() as CodingTask;
@@ -409,7 +794,7 @@ export default function App() {
     }
   }, [streamTaskEvents]);
   const startHermesRun = useCallback(async (requestText: string): Promise<string> => {
-    const response = await fetch("/v1/hermes/runs", {
+    const response = await fetch(apiUrl("/v1/hermes/runs"), {
       method: "POST",
       credentials: "same-origin",
       headers: {
@@ -419,6 +804,7 @@ export default function App() {
       },
       body: JSON.stringify({
         input: requestText,
+        mode: selectedMode,
         ...(projectSlug.trim() ? { project_slug: projectSlug.trim() } : {}),
         ...(selectedSessionId ? { session_id: selectedSessionId } : {}),
       }),
@@ -438,7 +824,7 @@ export default function App() {
     setActiveSessionRuns((items) => items.includes(selectedSessionId) ? items : [...items, selectedSessionId]);
     void streamRunEvents(result.run_id, selectedSessionId, projectSlug);
     return result.run_id as string;
-  }, [csrf, projectSlug, selectedSessionId, streamRunEvents]);
+  }, [csrf, projectSlug, selectedSessionId, selectedMode, streamRunEvents]);
 
   const sendToolOutput = useCallback((callId: string, output: unknown) => {
     const channel = channelRef.current;
@@ -476,7 +862,7 @@ export default function App() {
       }
 
       if (name === "list_projects") {
-        const response = await fetch("/v1/projects", { credentials: "same-origin" });
+        const response = await fetch(apiUrl("/v1/projects"), { credentials: "same-origin" });
         if (!response.ok) throw new Error(await responseError(response));
         sendToolOutput(callId, await response.json());
         return;
@@ -487,7 +873,7 @@ export default function App() {
         if (!slug) throw new Error("Choose a project before searching project memory.");
         const query = typeof args.query === "string" ? args.query.trim() : "";
         const limit = typeof args.limit === "number" ? Math.max(1, Math.min(100, Math.floor(args.limit))) : 20;
-        const url = "/v1/projects/" + encodeURIComponent(slug) + "/memory?limit=" + limit +
+        const url = apiUrl("/v1/projects/") + encodeURIComponent(slug) + "/memory?limit=" + limit +
           (query ? "&query=" + encodeURIComponent(query) : "");
         const response = await fetch(url, { credentials: "same-origin" });
         if (!response.ok) throw new Error(await responseError(response));
@@ -498,7 +884,7 @@ export default function App() {
       if (name === "save_project_memory") {
         const slug = typeof args.project_slug === "string" ? args.project_slug : projectSlug.trim();
         if (!slug) throw new Error("Choose a project before saving project memory.");
-        const response = await fetch("/v1/projects/" + encodeURIComponent(slug) + "/memory", {
+        const response = await fetch(apiUrl("/v1/projects/") + encodeURIComponent(slug) + "/memory", {
           method: "POST",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
@@ -522,7 +908,7 @@ export default function App() {
         if (!slug) throw new Error("Choose a registered project before starting a coding task.");
         if (!promptText.trim()) throw new Error("The coding task prompt was empty.");
         const baseCommit = typeof args.base_commit === "string" ? args.base_commit : "";
-        const response = await fetch("/v1/tasks", {
+        const response = await fetch(apiUrl("/v1/tasks"), {
           method: "POST",
           credentials: "same-origin",
           headers: {
@@ -560,7 +946,7 @@ export default function App() {
       if (name === "get_coding_task") {
         const id = typeof args.task_id === "string" ? args.task_id : taskId;
         if (!id) throw new Error("No coding task ID is available.");
-        const response = await fetch("/v1/tasks/" + encodeURIComponent(id), { credentials: "same-origin" });
+        const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id), { credentials: "same-origin" });
         if (!response.ok) throw new Error(await responseError(response));
         sendToolOutput(callId, await response.json());
         return;
@@ -569,7 +955,7 @@ export default function App() {
       if (name === "cancel_coding_task") {
         const id = typeof args.task_id === "string" ? args.task_id : taskId;
         if (!id) throw new Error("No coding task ID is available.");
-        const response = await fetch("/v1/tasks/" + encodeURIComponent(id) + "/cancel", {
+        const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/cancel", {
           method: "POST",
           credentials: "same-origin",
           headers: { "X-CSRF-Token": csrf },
@@ -582,7 +968,7 @@ export default function App() {
       if (name === "get_hermes_run") {
         const id = typeof args.run_id === "string" ? args.run_id : runId;
         if (!id) throw new Error("No run ID is available.");
-        const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(id), { credentials: "same-origin" });
+        const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(id), { credentials: "same-origin" });
         if (!response.ok) throw new Error(await responseError(response));
         sendToolOutput(callId, await response.json());
         return;
@@ -591,7 +977,7 @@ export default function App() {
       if (name === "stop_hermes_run") {
         const id = typeof args.run_id === "string" ? args.run_id : runId;
         if (!id) throw new Error("No active run ID is available.");
-        const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(id) + "/stop", {
+        const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(id) + "/stop", {
           method: "POST",
           credentials: "same-origin",
           headers: { "X-CSRF-Token": csrf },
@@ -635,7 +1021,7 @@ export default function App() {
     event.preventDefault();
     setError("");
     try {
-      const response = await fetch("/v1/auth/login", {
+      const response = await fetch(apiUrl("/v1/auth/login"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
@@ -653,7 +1039,7 @@ export default function App() {
 
   const logout = async () => {
     try {
-      await fetch("/v1/auth/logout", {
+      await fetch(apiUrl("/v1/auth/logout"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": csrf },
@@ -668,6 +1054,7 @@ export default function App() {
   const sendChat = async (event: FormEvent) => {
     event.preventDefault();
     if (!input.trim() || busy || activeSessionRuns.includes(selectedSessionId)) return;
+    if (selectedMode === "plan_execute" && !projectSlug.trim()) { setError("Choose a registered project before starting Plan & Execute mode."); return; }
     setBusy(true);
     setError("");
     const text = input.trim();
@@ -686,7 +1073,7 @@ export default function App() {
   const cancelTask = async () => {
     if (!taskId) return;
     try {
-      const response = await fetch("/v1/tasks/" + encodeURIComponent(taskId) + "/cancel", {
+      const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(taskId) + "/cancel", {
         method: "POST",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": csrf },
@@ -701,7 +1088,7 @@ export default function App() {
 
   const refreshTaskBoard = useCallback(async () => {
     try {
-      const response = await fetch("/v1/tasks?limit=30", { credentials: "same-origin" });
+      const response = await fetch(apiUrl("/v1/tasks?limit=30"), { credentials: "same-origin" });
       if (!response.ok) return;
       const rows = await response.json();
       if (Array.isArray(rows)) setTaskBoard(rows as TaskRow[]);
@@ -718,7 +1105,7 @@ export default function App() {
     taskAbortRef.current?.abort();
     try {
       const historyResponse = await fetch(
-        "/v1/tasks/" + encodeURIComponent(row.id) + "/events/recent?after_id=0&limit=100",
+        apiUrl("/v1/tasks/") + encodeURIComponent(row.id) + "/events/recent?after_id=0&limit=100",
         { credentials: "same-origin" },
       );
       if (historyResponse.ok) {
@@ -747,7 +1134,7 @@ export default function App() {
     try {
       if (!projectSlug.trim()) throw new Error("Select a registered project before sending a code correction.");
       const prompt = "Apply this user correction to the selected project. Preserve existing working behavior and constraints. Inspect the repository state, make the smallest coherent change, add or update regression tests, run relevant tests, and report changed files with exact verification output. Do not push, merge, or deploy. User correction: " + correction;
-      const response = await fetch("/v1/tasks", {
+      const response = await fetch(apiUrl("/v1/tasks"), {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, "Idempotency-Key": crypto.randomUUID() },
@@ -775,7 +1162,7 @@ export default function App() {
   const stopRun = async () => {
     if (!runId) return;
     try {
-      const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(runId) + "/stop", {
+      const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(runId) + "/stop", {
         method: "POST",
         credentials: "same-origin",
         headers: { "X-CSRF-Token": csrf },
@@ -802,7 +1189,7 @@ export default function App() {
     setError("");
     try {
       setVoiceStatus("authorizing");
-      const secretResponse = await fetch("/v1/realtime/client-secret", {
+      const secretResponse = await fetch(apiUrl("/v1/realtime/client-secret"), {
         method: "POST",
         credentials: "same-origin",
         headers: {
@@ -864,10 +1251,35 @@ export default function App() {
   };
 
   useEffect(() => {
+    const webApp = window.Telegram?.WebApp;
+    if (!webApp) return;
+    webApp.ready();
+    webApp.expand();
+    const theme = webApp.themeParams || {};
+    const rootStyle = document.documentElement.style;
+    if (theme.bg_color) rootStyle.setProperty("--tg-theme-bg-color", theme.bg_color);
+    if (theme.text_color) rootStyle.setProperty("--tg-theme-text-color", theme.text_color);
+    if (theme.hint_color) rootStyle.setProperty("--tg-theme-hint-color", theme.hint_color);
+    if (theme.button_color) rootStyle.setProperty("--tg-theme-button-color", theme.button_color);
+    if (theme.button_text_color) rootStyle.setProperty("--tg-theme-button-text-color", theme.button_text_color);
+  }, []);
+
+  useEffect(() => {
     let cancelled = false;
-    fetch("/v1/auth/me", { credentials: "same-origin" })
-      .then(async (response) => response.ok ? response.json() : null)
-      .then((result) => {
+    const bootstrapAuth = async () => {
+      try {
+        const existing = await fetch(apiUrl("/v1/auth/me"), { credentials: "same-origin" });
+        let result = existing.ok ? await existing.json() : null;
+        const initData = window.Telegram?.WebApp?.initData || "";
+        if (!result && initData) {
+          const telegramLogin = await fetch(apiUrl("/v1/auth/telegram"), {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ init_data: initData }),
+          });
+          if (telegramLogin.ok) result = await telegramLogin.json();
+        }
         if (cancelled) return;
         if (result?.user_id === "owner") {
           setCsrf(result.csrf_token || "");
@@ -875,8 +1287,11 @@ export default function App() {
         } else {
           setAuthState("anonymous");
         }
-      })
-      .catch(() => setAuthState("anonymous"));
+      } catch {
+        if (!cancelled) setAuthState("anonymous");
+      }
+    };
+    void bootstrapAuth();
     return () => {
       cancelled = true;
       eventAbortRef.current.forEach((controller) => controller.abort());
@@ -974,7 +1389,7 @@ export default function App() {
         setActiveSessionRuns((items) => items.includes(session.id) ? items : [...items, session.id]);
         void (async () => {
           try {
-            const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(savedRun.run_id), { credentials: "same-origin" });
+            const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(savedRun.run_id), { credentials: "same-origin" });
             if (!response.ok) throw new Error(await responseError(response));
             const run = await response.json() as Record<string, unknown>;
             const status = String(run.status || "unknown").toLowerCase();
@@ -1015,7 +1430,7 @@ export default function App() {
     const controller = new AbortController();
     const refreshStatus = async () => {
       try {
-        const response = await fetch("/v1/system/status", {
+        const response = await fetch(apiUrl("/v1/system/status"), {
           credentials: "same-origin",
           signal: controller.signal,
         });
@@ -1041,8 +1456,8 @@ export default function App() {
     const restoreWorkspace = async () => {
       try {
         const [projectResponse, taskResponse] = await Promise.all([
-          fetch("/v1/projects", { credentials: "same-origin" }),
-          fetch("/v1/tasks?limit=30", { credentials: "same-origin" }),
+          fetch(apiUrl("/v1/projects"), { credentials: "same-origin" }),
+          fetch(apiUrl("/v1/tasks?limit=30"), { credentials: "same-origin" }),
         ]);
         if (!projectResponse.ok) throw new Error(await responseError(projectResponse));
         if (!taskResponse.ok) throw new Error(await responseError(taskResponse));
@@ -1065,7 +1480,7 @@ export default function App() {
           setTaskStatus(active.status);
           if (active.project_slug) setProjectSlug(active.project_slug);
           const historyResponse = await fetch(
-            "/v1/tasks/" + encodeURIComponent(active.id) + "/events/recent?after_id=0&limit=100",
+            apiUrl("/v1/tasks/") + encodeURIComponent(active.id) + "/events/recent?after_id=0&limit=100",
             { credentials: "same-origin" },
           );
           if (historyResponse.ok) {
@@ -1096,6 +1511,21 @@ export default function App() {
       window.clearInterval(boardInterval);
     };
   }, [authState, refreshTaskBoard, streamTaskEvents]);
+
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    const params = new URLSearchParams(window.location.search);
+    const requestedPage = params.get("page");
+    const allowedPages = new Set(["chat", "runs", "activity", "review", "plans", "reasoning", "system", "models", "agents", "tools"]);
+    if (requestedPage && allowedPages.has(requestedPage)) {
+      setActivePage(requestedPage as typeof activePage);
+    }
+    const requestedTaskId = params.get("task_id");
+    if (requestedTaskId) {
+      setActivePage("runs");
+      void selectCodingTask(requestedTaskId);
+    }
+  }, [authState, selectCodingTask]);
 
   if (authState === "checking") {
     return <main className="center-screen"><div className="panel">Connecting to M_P_A…</div></main>;
@@ -1146,14 +1576,14 @@ export default function App() {
             {sessions.filter((session) => !projectSlug || session.project_slug === projectSlug).map((session) => <button key={session.id} className={"session-row " + (selectedSessionId === session.id ? "selected" : "")} onClick={() => selectSession(session)}><span className="session-icon">◌</span><span className="session-copy"><strong>{session.title || "New chat"}</strong><small>{session.project_slug || "General"} · {new Date(session.updated_at).toLocaleDateString()}</small></span></button>)}
             {sessions.filter((session) => !projectSlug || session.project_slug === projectSlug).length === 0 && <p className="sidebar-empty">No chats for this project yet.</p>}
           </div>
-          <div className="sidebar-tools"><span>WORKSPACE</span><div>{[["chat","Chat"],["runs","Coding tasks"],["activity","Activity"],["plans","Plans & To-do"],["review","Review & fix"],["reasoning","Decisions"],["system","System map"]].map(([key,label]) => <button key={key} className={activePage === key ? "active" : ""} onClick={() => setActivePage(key as typeof activePage)}>{label}</button>)}</div></div>
+          <div className="sidebar-tools"><span>WORKSPACE</span><div>{[["chat","Chat"],["runs","Coding tasks"],["activity","Activity"],["plans","Plans & To-do"],["review","Review & fix"],["reasoning","Execution trace"],["agents","Agents & Modes"],["models","Models"],["tools","Skills & Tools"],["system","System map"]].map(([key,label]) => <button key={key} className={activePage === key ? "active" : ""} onClick={() => setActivePage(key as typeof activePage)}>{label}</button>)}</div></div>
         </aside>
         <div className="main-column chat-main">
           <div className="section-heading chat-heading">
             <div>
               <p className="eyebrow">M_P_A PERSONAL AGENT</p>
               <h1>{sessions.find((session) => session.id === selectedSessionId)?.title || "How can I help?"}</h1>
-              <p className="muted">Ask naturally. I can research, plan, use project tools, and carry out approved work.</p>
+              <p className="muted">{selectedMode === "chat" ? "Interactive Supervisor · ask a question or tell me what to do; I can use tools and delegate subagents." : "Full pipeline · research, plan, delegate subagents, implement code, test and review the selected project."}</p>
             </div>
             <div className="live-control">
               {voiceStatus === "off" || voiceStatus === "failed" || voiceStatus === "closed"
@@ -1164,6 +1594,217 @@ export default function App() {
           </div>
 
           <div className={activePage === "system" ? "" : "page-hidden"}><ArchitectureMap status={systemStatus} /></div>
+
+          <section className={"panel models-panel " + (activePage === "models" ? "" : "page-hidden")}>
+            <div className="models-heading">
+              <div>
+                <p className="eyebrow">PROVIDER & MODEL CONTROL</p>
+                <h2>You choose every model</h2>
+                <p className="muted">No model is preselected. Choose OpenRouter, Google Gemini or Hugging Face for each role, browse the live model catalog, save, then test actual tool calling. Inference may be billed by the selected provider.</p>
+<div className="provider-readiness"><span className={providerReadiness?.openrouter.configured ? "provider-ready" : "provider-missing"}>OpenRouter key {providerReadiness?.openrouter.configured ? "configured" : "not configured"}</span><span className={providerReadiness?.gemini.configured ? "provider-ready" : "provider-missing"}>Google key {providerReadiness?.gemini.configured ? "configured" : "not configured"}</span><span className={providerReadiness?.huggingface.configured ? "provider-ready" : "provider-missing"}>Hugging Face token {providerReadiness?.huggingface.configured ? "configured" : "not configured"}</span></div>
+              </div>
+              <button className="ghost" type="button" onClick={() => void loadModelRoles()}>Refresh roles</button>
+            </div>
+            {modelError && <p className="error">{modelError}</p>}
+
+            <div className="model-catalog-search">
+              <select value={catalogTargetRole} onChange={(event) => { setCatalogTargetRole(event.target.value as ModelRoleName); setModelCatalog([]); }}>
+                {modelRoles.map((role) => <option key={role.role} value={role.role}>{role.label}</option>)}
+              </select>
+              <input value={modelCatalogQuery} onChange={(event) => setModelCatalogQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchModelCatalog(); } }} placeholder="Search model ID or name" />
+              <button className="primary" type="button" disabled={!modelRoles.find((item) => item.role === catalogTargetRole)?.provider} onClick={() => void searchModelCatalog()}>Search provider catalog</button>
+            </div>
+
+            <div className="model-role-grid">
+              {modelRoles.map((role) => (
+                <article className="model-role-card" key={role.role}>
+                  <div className="model-role-card-head">
+                    <div><span className="model-provider">MODEL ROLE · {role.role.toUpperCase()}</span><h3>{role.label}</h3></div>
+                    <span className={"model-role-dot " + (role.configured ? "configured" : "unconfigured")}>{role.configured ? "●" : "○"}</span>
+                  </div>
+                  <label htmlFor={"provider-" + role.role}>Provider</label>
+                  <select id={"provider-" + role.role} value={role.provider} onChange={(event) => updateModelDraft(role.role, "provider", event.target.value)}>
+                    <option value="">Choose provider</option>
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="gemini">Google Gemini</option>
+                    <option value="huggingface">Hugging Face Inference Providers</option>
+
+                  </select>
+                  <label htmlFor={"model-" + role.role}>Model ID</label>
+                  <input id={"model-" + role.role} value={role.model} onChange={(event) => updateModelDraft(role.role, "model", event.target.value)} spellCheck={false} autoComplete="off" placeholder={role.provider === "huggingface" ? "e.g. deepseek-ai/DeepSeek-V4.1-Flash" : role.provider === "gemini" ? "e.g. gemini-2.5-flash" : role.provider === "openrouter" ? "e.g. deepseek/deepseek-v4.1-flash" : "Choose provider first"} />
+                  <button className="ghost model-browse-button" type="button" disabled={!role.provider} onClick={() => { setCatalogTargetRole(role.role); setModelCatalog([]); setModelCatalogQuery(""); }}>Browse {role.provider === "gemini" ? "Google Gemini" : role.provider === "openrouter" ? "OpenRouter" : "Hugging Face"} models</button>
+                  <label htmlFor={"reasoning-" + role.role}>Reasoning effort</label>
+                  <select id={"reasoning-" + role.role} value={role.reasoning_effort} onChange={(event) => updateModelDraft(role.role, "reasoning_effort", event.target.value)}>
+                    {["none", "minimal", "low", "medium", "high", "xhigh"].map((value) => <option key={value} value={value}>{value}</option>)}
+                  </select>
+                  <div className="model-role-description">
+                    {role.role === "chat" && "Interactive Supervisor model for normal conversation, tool use and delegation."}
+                    {role.role === "inspection" && "Research and inspection agent for sources, browser, MCP and repository evidence."}
+                    {role.role === "planning" && "Plan & Execute Supervisor for large projects and end-to-end orchestration."}
+                    {role.role === "coding" && "OpenHands coding execution model routed through the selected provider."}
+                    {role.role === "review" && "Independent reviewer after deterministic tests and before PR publication."}
+                  </div>
+                  <div className="model-role-actions">
+                    <button className="primary" type="button" disabled={modelBusyRole === role.role || !role.provider || !role.model.trim()} onClick={() => void saveModelRole(role.role)}>{modelBusyRole === role.role ? "Working…" : "Save selection"}</button>
+                    <button className="ghost" type="button" disabled={modelBusyRole === role.role || !role.configured} onClick={() => void testModelRole(role.role)}>Test tool calling</button>
+                  </div>
+                  {modelTestResults[role.role] && <p className="model-test-result">{modelTestResults[role.role]}</p>}
+                  <small className="model-updated">{role.configured ? "Configured · saved " + (role.updated_at ? new Date(role.updated_at).toLocaleString() : "") : "Not configured · select a provider and model"}</small>
+                </article>
+              ))}
+              {modelRoles.length === 0 && <p className="empty-state">Loading model roles…</p>}
+            </div>
+
+            <div className="model-catalog-list">
+              <div className="history-heading"><strong>{modelRoles.find((item) => item.role === catalogTargetRole)?.provider === "gemini" ? "Google Gemini" : modelRoles.find((item) => item.role === catalogTargetRole)?.provider === "huggingface" ? "Hugging Face" : "OpenRouter"} live catalog</strong><span className="muted small-text">{modelCatalog.length} results · target: {catalogTargetRole}</span></div>
+              {modelCatalog.slice(0, 24).map((model) => (
+                <div className="model-catalog-row" key={model.id}>
+                  <span><strong>{model.name}</strong><small>{model.id}{model.context_length ? " · " + model.context_length.toLocaleString() + " context" : ""}{model.prompt_price_per_token ? " · $" + (Number(model.prompt_price_per_token) * 1_000_000).toFixed(4) + "/M in" : ""}{model.completion_price_per_token ? " · $" + (Number(model.completion_price_per_token) * 1_000_000).toFixed(4) + "/M out" : ""}</small></span>
+                  <button type="button" className="ghost" onClick={() => updateModelDraft(catalogTargetRole, "model", model.id)}>Select for {catalogTargetRole}</button>
+                </div>
+              ))}
+              {modelCatalog.length === 0 && <p className="empty-state compact">Choose OpenRouter, Google Gemini or Hugging Face, then search its live model catalog. Nothing is selected automatically.</p>}
+            </div>
+          </section>
+
+          <section className={"panel agents-panel " + (activePage === "agents" ? "" : "page-hidden")}>
+            <div className="models-heading">
+              <div>
+                <p className="eyebrow">SUPERVISOR & AGENT FACTORY</p>
+                <h2>Choose the agent for each mode</h2>
+                <p className="muted">Chat and Plan & Execute can use different agents. Each agent has its own instructions and maps to a model role configured above.</p>
+              </div>
+              <button className="ghost" type="button" onClick={() => void loadAgentConfig()}>Refresh agents</button>
+            </div>
+            <div className="agent-mode-grid">
+              {(["chat", "plan_execute"] as AgentModeName[]).map((mode) => {
+                const selected = agentConfig?.modes[mode];
+                return (
+                  <article className="agent-mode-card" key={mode}>
+                    <span className="model-provider">MODE · {mode.toUpperCase()}</span>
+                    <h3>{mode === "chat" ? "Normal Chat" : "Plan & Execute"}</h3>
+                    <p className="muted">{mode === "chat" ? "Interactive supervisor: answer, ask, use tools, delegate focused work and follow up." : "Autonomous project workflow: research, knowledge gathering, decomposition, subagents, coding, tests and review."}</p>
+                    <label htmlFor={"agent-mode-" + mode}>Agent</label>
+                    <select id={"agent-mode-" + mode} value={selected?.agent_id || ""} onChange={(event) => updateAgentModeDraft(mode, event.target.value)}>
+                      <option value="">Choose agent</option>
+                      {(agentConfig?.profiles || []).map((profile) => <option key={profile.id} value={profile.id}>{profile.name} · {profile.model_role}</option>)}
+                    </select>
+                    <div className="agent-mode-selected">
+                      {agentConfig?.profiles.find((profile) => profile.id === selected?.agent_id)?.description || "Choose an agent profile from Settings."}
+                    </div>
+                    <button className="primary" type="button" disabled={!selected?.agent_id || agentConfigBusy === "mode:" + mode} onClick={() => void saveAgentMode(mode)}>{agentConfigBusy === "mode:" + mode ? "Saving…" : "Save agent for this mode"}</button>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="agent-profile-list">
+              <div className="history-heading"><strong>Agent profiles & sub-prompts</strong><span className="muted small-text">Edit the system instructions used for future runs</span></div>
+              {(agentConfig?.profiles || []).map((profile) => (
+                <article className="agent-profile-card" key={profile.id}>
+                  <div className="agent-profile-heading">
+                    <div><h3>{profile.name}</h3><small>{profile.id} · model role: {profile.model_role}</small></div>
+                    <span className="agent-capability-count">{profile.capabilities.length} capability groups</span>
+                  </div>
+                  <label htmlFor={"profile-name-" + profile.id}>Agent name</label>
+                  <input id={"profile-name-" + profile.id} value={profile.name} onChange={(event) => updateAgentProfileDraft(profile.id, "name", event.target.value)} />
+                  <label htmlFor={"profile-description-" + profile.id}>Description</label>
+<label htmlFor={"profile-role-" + profile.id}>Model role</label>
+<select id={"profile-role-" + profile.id} value={profile.model_role} onChange={(event) => updateAgentProfileDraft(profile.id, "model_role", event.target.value)}>{modelRoles.map((role) => <option key={role.role} value={role.role}>{role.label}</option>)}</select>
+                  <input id={"profile-description-" + profile.id} value={profile.description} onChange={(event) => updateAgentProfileDraft(profile.id, "description", event.target.value)} />
+                  <label htmlFor={"profile-instructions-" + profile.id}>System prompt / sub-prompt</label>
+                  <textarea id={"profile-instructions-" + profile.id} value={profile.instructions} onChange={(event) => updateAgentProfileDraft(profile.id, "instructions", event.target.value)} rows={7} />
+                  <label className="agent-enabled-control"><input type="checkbox" checked={profile.enabled} onChange={(event) => updateAgentProfileDraft(profile.id, "enabled", event.target.checked)} /> Enable this agent profile</label>
+                  <div className="agent-capabilities">{profile.capabilities.map((capability) => <span key={capability}>{capability}</span>)}</div>
+                  <button className="primary" type="button" disabled={agentConfigBusy === "profile:" + profile.id} onClick={() => void saveAgentProfile(profile.id)}>{agentConfigBusy === "profile:" + profile.id ? "Saving…" : "Save agent instructions"}</button>
+                </article>
+              ))}
+            <article className="agent-profile-card new-agent-card">
+              <div><span className="model-provider">CREATE A SPECIALIST</span><h3>New custom agent</h3></div>
+              <label htmlFor="new-agent-id">Agent ID</label>
+              <input id="new-agent-id" value={newAgentId} onChange={(event) => setNewAgentId(event.target.value)} placeholder="e.g. backend_architect" />
+              <label htmlFor="new-agent-name">Agent name</label>
+              <input id="new-agent-name" value={newAgentName} onChange={(event) => setNewAgentName(event.target.value)} placeholder="Backend Architect" />
+              <label htmlFor="new-agent-description">Description</label>
+              <input id="new-agent-description" value={newAgentDescription} onChange={(event) => setNewAgentDescription(event.target.value)} placeholder="What this agent is responsible for" />
+              <label htmlFor="new-agent-role">Model role</label>
+              <select id="new-agent-role" value={newAgentModelRole} onChange={(event) => setNewAgentModelRole(event.target.value as ModelRoleName)}>
+                {modelRoles.map((role) => <option key={role.role} value={role.role}>{role.label}</option>)}
+              </select>
+              <label htmlFor="new-agent-instructions">System prompt / sub-prompt</label>
+              <textarea id="new-agent-instructions" rows={7} value={newAgentInstructions} onChange={(event) => setNewAgentInstructions(event.target.value)} placeholder="Define role, objective, tools, project scope, constraints, deliverables and acceptance criteria." />
+              <button className="primary" type="button" disabled={agentConfigBusy === "create"} onClick={() => void createAgentProfile()}>{agentConfigBusy === "create" ? "Creating…" : "Create agent profile"}</button>
+            </article>
+              {!agentConfig && <p className="empty-state">Loading agent profiles and mode settings…</p>}
+            </div>
+          </section>
+          <section className={"panel task-panel tools-panel " + (activePage === "tools" ? "" : "page-hidden")}>
+            <div className="models-heading">
+              <div><p className="eyebrow">FULL CONTROL CENTER</p><h2>Skills, projects & integrations</h2><p className="muted">Manage reusable agent instructions, registered repositories, Kaggle notebooks and private Hugging Face buckets. Credentials stay on the server.</p></div>
+              <button className="ghost" type="button" onClick={() => { void loadSkills(); void loadIntegrationStatus(); void refreshTaskBoard(); }}>Refresh everything</button>
+            </div>
+            {modelError && <p className="error">{modelError}</p>}
+            <section className="tools-section">
+              <div className="history-heading"><strong>Workspace Skills</strong><span className="muted small-text">{skills.filter((item) => item.enabled).length} enabled ? applied to future runs</span></div>
+              <p className="muted small-text">These owner-managed prompt skills are saved in PostgreSQL and injected into the selected Chat or Plan & Execute run. They do not overwrite built-in Hermes skill files.</p>
+              {skills.map((skill) => <article className="tool-card" key={skill.id}>
+                <div className="tool-card-head"><div><strong>{skill.name}</strong><small>{skill.id} ? {skill.mode.replace("_", " ")}</small></div><label className="switch-control"><input type="checkbox" checked={skill.enabled} disabled={skillBusy} onChange={(event) => void toggleSkill(skill, event.target.checked)} /><span>{skill.enabled ? "Enabled" : "Disabled"}</span></label></div>
+                <p className="muted">{skill.description}</p><details><summary>View instructions</summary><pre>{skill.instructions}</pre></details>
+                <div className="tool-actions"><button className="ghost" type="button" disabled={skillBusy} onClick={() => { setSkillDraftId(skill.id); setSkillDraftName(skill.name); setSkillDraftDescription(skill.description); setSkillDraftInstructions(skill.instructions); setSkillDraftMode(skill.mode); }}>Edit in form</button><button className="ghost danger" type="button" disabled={skillBusy} onClick={() => void deleteSkill(skill.id)}>Delete</button></div>
+              </article>)}
+              {skills.length === 0 && <p className="empty-state compact">No custom skills yet. Create one below.</p>}
+              <div className="tool-form">
+                <h3>{skills.some((item) => item.id === skillDraftId) ? "Edit skill" : "Create a skill"}</h3>
+                <div className="tool-form-grid"><label>Skill ID<input value={skillDraftId} disabled={skills.some((item) => item.id === skillDraftId)} onChange={(event) => setSkillDraftId(event.target.value)} placeholder="research_web" /></label><label>Name<input value={skillDraftName} onChange={(event) => setSkillDraftName(event.target.value)} placeholder="Research Specialist" /></label><label>Description<input value={skillDraftDescription} onChange={(event) => setSkillDraftDescription(event.target.value)} placeholder="What this skill adds" /></label><label>Apply to<select value={skillDraftMode} onChange={(event) => setSkillDraftMode(event.target.value as SkillRow["mode"])}><option value="both">Both modes</option><option value="chat">Chat only</option><option value="plan_execute">Plan & Execute only</option></select></label></div>
+                <label>Skill instructions<textarea rows={6} value={skillDraftInstructions} onChange={(event) => setSkillDraftInstructions(event.target.value)} placeholder="Describe task approach, tool usage, rules, output format and verification standards." /></label>
+                <div className="tool-actions"><button className="primary" type="button" disabled={skillBusy || !skillDraftId.trim() || !skillDraftName.trim() || skillDraftInstructions.trim().length < 20} onClick={() => void saveSkill(skills.find((item) => item.id === skillDraftId))}>{skillBusy ? "Saving?" : skills.some((item) => item.id === skillDraftId) ? "Save skill" : "Create skill"}</button><button className="ghost" type="button" onClick={() => { setSkillDraftId(""); setSkillDraftName(""); setSkillDraftDescription(""); setSkillDraftInstructions(""); setSkillDraftMode("both"); }}>Clear</button></div>
+              </div>
+            </section>
+
+            <section className="tools-section">
+              <div className="history-heading"><strong>Registered projects</strong><span className="muted small-text">{projects.length} projects</span></div>
+              <div className="integration-status-grid"><div><strong>Current project</strong><span>{projectSlug || "General chat"}</span></div><div><strong>Coding tasks</strong><span>{taskBoard.length} recent</span></div><div><strong>Worker</strong><span>{systemStatus?.services.task_worker || "unknown"}</span></div></div>
+              <form className="tool-form" onSubmit={createProject}>
+                <h3>Register GitHub project</h3>
+                <div className="tool-form-grid"><label>Project slug<input value={newProjectSlug} onChange={(event) => setNewProjectSlug(event.target.value)} placeholder="my-project" /></label><label>Display name<input value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="My Project" /></label><label>HTTPS repository URL<input value={newProjectRepository} onChange={(event) => setNewProjectRepository(event.target.value)} placeholder="https://github.com/owner/repo" /></label><label>Default branch<input value={newProjectBranch} onChange={(event) => setNewProjectBranch(event.target.value)} placeholder="main" /></label></div>
+                <button className="primary" type="submit" disabled={projectBusy || !newProjectSlug.trim() || !newProjectName.trim() || !newProjectRepository.trim()}>{projectBusy ? "Registering?" : "Register project"}</button>
+              </form>
+            </section>
+
+            <section className="tools-section">
+              <div className="history-heading"><strong>Integration control</strong><button className="ghost" type="button" onClick={() => void loadIntegrationStatus()}>Refresh status</button></div>
+              <div className="integration-status-grid">
+                <div><strong>Kaggle API</strong><span>{integrationStatus?.kaggle_configured ? "Token configured" : "Token missing"} ? CLI {integrationStatus?.kaggle_cli_installed ? "ready" : "missing"}</span></div>
+                <div><strong>Hugging Face</strong><span>{integrationStatus?.huggingface_configured ? "Token configured" : "Token missing"} ? CLI {integrationStatus?.hf_cli_installed ? "ready" : "missing"}</span></div>
+                <div><strong>n8n MCP</strong><span>{integrationStatus?.n8n_configured ? "Configured for Hermes" : "Not configured"}</span></div>
+                <div><strong>LLM Providers</strong><span>{Object.entries(integrationStatus?.providers || {}).filter(([,ready]) => ready).map(([name]) => name).join(", ") || "No provider keys configured"}</span></div>
+              </div>
+              <div className="integration-tool-grid">
+                <article className="tool-card">
+                  <h3>Kaggle Notebooks</h3><p className="muted small-text">Save or run a notebook directory from the selected project. kernel-metadata.json must mark the kernel private.</p>
+                  <label>Notebook folder inside project<input value={kaggleNotebookPath} onChange={(event) => setKaggleNotebookPath(event.target.value)} placeholder="experiments/my-notebook" /></label>
+                  <label>Accelerator<select value={kaggleAccelerator} onChange={(event) => setKaggleAccelerator(event.target.value)}><option value="">Default</option>{["NvidiaTeslaT4","NvidiaTeslaA100","NvidiaL4","NvidiaL4X1","NvidiaH100","NvidiaRtxPro6000","TpuV5E8","TpuV6E8"].map((value) => <option key={value}>{value}</option>)}</select></label>
+                  <label className="switch-control"><input type="checkbox" checked={kaggleSaveOnly} onChange={(event) => setKaggleSaveOnly(event.target.checked)} /><span>Save only (do not run)</span></label>
+                  <div className="tool-actions"><button className="primary" type="button" disabled={!projectSlug || !kaggleNotebookPath.trim() || integrationBusy !== "" || !integrationStatus?.kaggle_configured} onClick={() => void runIntegrationAction("Kaggle push", "/v1/integrations/kaggle/kernels/push", { project_slug: projectSlug, notebook_path: kaggleNotebookPath.trim(), accelerator: kaggleAccelerator || null, timeout_seconds: 3600, save_only: kaggleSaveOnly })}>{integrationBusy === "Kaggle push" ? "Working?" : kaggleSaveOnly ? "Save notebook" : "Save & run notebook"}</button><button className="ghost" type="button" disabled={integrationBusy !== "" || !integrationStatus?.kaggle_configured} onClick={() => void runIntegrationAction("Kaggle kernels", "/v1/integrations/kaggle/kernels/list")}>List my kernels</button></div>
+                  <label>Kernel reference<input value={kaggleKernelRef} onChange={(event) => setKaggleKernelRef(event.target.value)} placeholder="username/kernel-slug" /></label>
+                  <div className="tool-actions"><button className="ghost" type="button" disabled={!kaggleKernelRef.trim() || integrationBusy !== ""} onClick={() => void runIntegrationAction("Kaggle status", "/v1/integrations/kaggle/kernels/status", { kernel_ref: kaggleKernelRef.trim() })}>Status</button><button className="ghost" type="button" disabled={!kaggleKernelRef.trim() || integrationBusy !== ""} onClick={() => void runIntegrationAction("Kaggle logs", "/v1/integrations/kaggle/kernels/logs", { kernel_ref: kaggleKernelRef.trim() })}>Logs</button></div>
+                  <label>Output/source destination inside project<input value={kaggleDestinationPath} onChange={(event) => setKaggleDestinationPath(event.target.value)} placeholder="artifacts/kaggle" /></label>
+                  <div className="tool-actions"><button className="ghost" type="button" disabled={!projectSlug || !kaggleKernelRef.trim() || !kaggleDestinationPath.trim() || integrationBusy !== ""} onClick={() => void runIntegrationAction("Kaggle output", "/v1/integrations/kaggle/kernels/output", { project_slug: projectSlug, kernel_ref: kaggleKernelRef.trim(), destination_path: kaggleDestinationPath.trim() })}>Download outputs</button><button className="ghost" type="button" disabled={!projectSlug || !kaggleKernelRef.trim() || !kaggleDestinationPath.trim() || integrationBusy !== ""} onClick={() => void runIntegrationAction("Kaggle pull", "/v1/integrations/kaggle/kernels/pull", { project_slug: projectSlug, kernel_ref: kaggleKernelRef.trim(), destination_path: kaggleDestinationPath.trim() })}>Pull notebook source</button></div>
+                </article>
+                <article className="tool-card">
+                  <h3>Hugging Face Storage</h3><p className="muted small-text">Create private buckets, list files and sync project folders. Uploads reject secrets, env files, private keys and Git internals.</p>
+                  <label>Bucket reference<input value={hfBucketRef} onChange={(event) => setHfBucketRef(event.target.value)} placeholder="username/project-bucket" /></label>
+                  <div className="tool-actions"><button className="primary" type="button" disabled={!hfBucketRef.trim() || integrationBusy !== "" || !integrationStatus?.huggingface_configured} onClick={() => void runIntegrationAction("HF create bucket", "/v1/integrations/huggingface/buckets/create", { bucket_ref: hfBucketRef.trim() })}>Create private bucket</button><button className="ghost" type="button" disabled={!hfBucketRef.trim() || integrationBusy !== "" || !integrationStatus?.huggingface_configured} onClick={() => void runIntegrationAction("HF list bucket", "/v1/integrations/huggingface/buckets/list", { bucket_ref: hfBucketRef.trim(), recursive: true })}>List files</button></div>
+                  <label>Project-relative local path<input value={hfLocalPath} onChange={(event) => setHfLocalPath(event.target.value)} placeholder="artifacts/model" /></label><label>Bucket URI<input value={hfBucketUri} onChange={(event) => setHfBucketUri(event.target.value)} placeholder="hf://buckets/user/bucket/path" /></label>
+                  <label>Direction<select value={hfDirection} onChange={(event) => setHfDirection(event.target.value as "upload" | "download")}><option value="upload">Upload to bucket</option><option value="download">Download to project</option></select></label>
+                  <label className="switch-control"><input type="checkbox" checked={hfDryRun} onChange={(event) => setHfDryRun(event.target.checked)} /><span>Dry run (recommended)</span></label>
+                  <button className="primary" type="button" disabled={!projectSlug || !hfLocalPath.trim() || !hfBucketUri.trim() || integrationBusy !== "" || !integrationStatus?.huggingface_configured} onClick={() => void runIntegrationAction("HF sync", "/v1/integrations/huggingface/buckets/sync", { project_slug: projectSlug, local_path: hfLocalPath.trim(), bucket_uri: hfBucketUri.trim(), direction: hfDirection, dry_run: hfDryRun })}>{integrationBusy === "HF sync" ? "Syncing?" : hfDryRun ? "Preview sync" : "Run sync"}</button>
+                </article>
+              </div>
+              {integrationBusy && <p className="muted small-text">Running {integrationBusy}?</p>}
+              {integrationOutput && <details open className="integration-output"><summary>Integration result</summary><pre>{integrationOutput}</pre></details>}
+            </section>
+          </section>
 
           <section className={"panel conversation-panel " + (activePage === "chat" ? "" : "page-hidden")}>
             <div className="panel-title">
@@ -1178,7 +1819,9 @@ export default function App() {
             <form className="composer" onSubmit={sendChat}>
               <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Message M_P_A… (Enter to send, Shift+Enter for a new line)" rows={3} />
               <div className="composer-footer">
+                <div className="composer-routing"><label htmlFor="composer-mode">Mode</label><select id="composer-mode" value={selectedMode} onChange={(event) => setSelectedMode(event.target.value as AgentModeName)}><option value="chat">Chat</option><option value="plan_execute">Plan &amp; Execute</option></select><span className="composer-agent-name">{agentConfig?.modes[selectedMode]?.agent_name || "Choose agent in Settings"}</span></div>
                 <span className="composer-context">{activeSessionRuns.includes(selectedSessionId) ? "Agent is working in this chat…" : projectSlug ? "Working in " + (projects.find((project) => project.slug === projectSlug)?.name || projectSlug) : "General assistant"}</span>
+                {activeSessionRuns.includes(selectedSessionId) && runId && <button className="ghost danger" type="button" onClick={() => void stopRun()}>Stop run</button>}
                 <button className="primary" type="submit" disabled={busy || activeSessionRuns.includes(selectedSessionId) || !input.trim()}>{busy || activeSessionRuns.includes(selectedSessionId) ? "Thinking…" : "Send ↑"}</button>
               </div>
             </form>
@@ -1200,7 +1843,7 @@ export default function App() {
                   setRunEvents([]);
                   setActivePage("activity");
                   try {
-                    const response = await fetch("/v1/hermes/runs/" + encodeURIComponent(item.run_id), { credentials: "same-origin" });
+                    const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(item.run_id), { credentials: "same-origin" });
                     if (!response.ok) throw new Error(await responseError(response));
                     const run = await response.json();
                     setRunStatus(String(run.status || "unknown"));
@@ -1215,6 +1858,22 @@ export default function App() {
             </div>            <div className="task-status">
               <span className={"status-pill " + runStatus}>{runStatus.replaceAll("_", " ")}</span>
               <span className="muted">{runEvents.length} events received</span>
+            </div>
+            <div className="subagent-board">
+              <div className="history-heading"><strong>Subagents & child tasks</strong><span className="muted small-text">{subagentTasks.filter((item) => item.run_id === runId).length} tracked</span></div>
+              {subagentTasks.filter((item) => item.run_id === runId).length === 0
+                ? <p className="empty-state compact">Delegated child tasks appear here when the Supervisor spawns them.</p>
+                : subagentTasks.filter((item) => item.run_id === runId).map((child) => (
+                  <article className="subagent-row" key={child.id}>
+                    <div className="subagent-row-head">
+                      <strong>{child.name}</strong>
+                      <span className={"status-pill " + child.status}>{child.status}</span>
+                    </div>
+                    {child.prompt && <p>{child.prompt}</p>}
+                    {child.summary && <small>{child.summary}</small>}
+                    <code>{child.id}</code>
+                  </article>
+                ))}
             </div>
             <div className="event-list">
               {runEvents.length === 0 && <p className="empty-state compact">No active run. Progress, tool activity, and final results will appear here.</p>}
@@ -1233,7 +1892,7 @@ export default function App() {
               <div><strong>Durable coding task</strong><span className="muted small-text">DBOS + OpenHands</span></div>
               <div className="task-actions">
                 {taskId && <code>{taskId}</code>}
-                {taskId && <button className="ghost danger" onClick={cancelTask}>Cancel task</button>}
+                {taskId && <button className="ghost danger" disabled={["completed", "failed", "cancelled", "dispatch_failed"].includes(taskStatus)} onClick={() => void cancelTask()}>Cancel task</button>}
               </div>
             </div>
             <div className="task-history">
@@ -1249,6 +1908,22 @@ export default function App() {
               <span className="muted">{taskEvents.length} events received</span>
             </div>
             {pullRequestUrl && <p className="pr-link"><a href={pullRequestUrl} target="_blank" rel="noreferrer">Open generated GitHub pull request ?</a></p>}
+            <div className="subagent-board">
+              <div className="history-heading"><strong>Subagents & child tasks</strong><span className="muted small-text">{subagentTasks.filter((item) => item.run_id === runId).length} tracked</span></div>
+              {subagentTasks.filter((item) => item.run_id === runId).length === 0
+                ? <p className="empty-state compact">Delegated child tasks appear here when the Supervisor spawns them.</p>
+                : subagentTasks.filter((item) => item.run_id === runId).map((child) => (
+                  <article className="subagent-row" key={child.id}>
+                    <div className="subagent-row-head">
+                      <strong>{child.name}</strong>
+                      <span className={"status-pill " + child.status}>{child.status}</span>
+                    </div>
+                    {child.prompt && <p>{child.prompt}</p>}
+                    {child.summary && <small>{child.summary}</small>}
+                    <code>{child.id}</code>
+                  </article>
+                ))}
+            </div>
             <div className="event-list">
               {taskEvents.length === 0 && <p className="empty-state compact">No durable coding task yet. Ask the live assistant to modify a registered project.</p>}
               {taskEvents.slice().reverse().map((item, index) => (
@@ -1301,8 +1976,8 @@ export default function App() {
 
 
             <section className={"panel task-panel plans-panel " + (activePage === "plans" ? "" : "page-hidden")}>
-            <div className="panel-title"><div><strong>Project plans & to-do</strong><span className="muted small-text">Research → plan → approval → execution</span></div><button className="ghost" onClick={() => void loadProjectPlans(projectSlug)} disabled={!projectSlug || plansLoading}>{plansLoading ? "Refreshing…" : "Refresh plans"}</button></div>
-            <p className="muted review-help">Ask Hermes in Chat to research a substantial request and save a structured draft plan. Review the checklist here, then approve and execute it. Execution runs as a durable OpenHands task; no merge or deploy is performed.</p>
+            <div className="panel-title"><div><strong>Project plans & to-do</strong><span className="muted small-text">Continuous plan → execution → independent review</span></div><button className="ghost" onClick={() => void loadProjectPlans(projectSlug)} disabled={!projectSlug || plansLoading}>{plansLoading ? "Refreshing…" : "Refresh plans"}</button></div>
+            <p className="muted review-help">Ask Hermes to research and create a project-scoped plan. Continuous mode starts routine execution without milestone approval. You can track the checklist, live events, code review and tests here. Merge and production deployment always remain explicit decisions.</p>
             {!projectSlug && <p className="empty-state">Select a project in Chat to view its plans.</p>}
             {projectSlug && projectPlans.length === 0 && <p className="empty-state">No saved plans for {projectSlug}. Ask Hermes to research your request and create a project plan.</p>}
             {projectPlans.map((plan) => <article className="plan-card" key={plan.id}>
@@ -1311,12 +1986,28 @@ export default function App() {
               {plan.research_summary && <details className="plan-research"><summary>Research notes & evidence</summary><p>{plan.research_summary}</p>{plan.references.map((ref, index) => <p key={index}><a href={String(ref.url ?? "#")} target="_blank" rel="noreferrer">{String(ref.title ?? ref.url ?? "Source")}</a></p>)}</details>}
               <ol className="plan-items">{plan.items.map((item) => <li key={item.id}><span className={"plan-check " + item.status}>{item.status === "done" ? "✓" : item.status === "blocked" ? "!" : "•"}</span><div><strong>{item.title}</strong><small>{item.description || item.priority || ""}</small>{item.acceptance_criteria?.length ? <ul>{item.acceptance_criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul> : null}</div><select className="plan-item-status" value={item.status} onChange={(event) => void updatePlanItem(plan.id, item.id, event.target.value)} aria-label={"Status for " + item.title}><option value="todo">To do</option><option value="in_progress">In progress</option><option value="done">Done</option><option value="blocked">Blocked</option></select></li>)}</ol>
               {plan.execution_task_id && <p className="muted small-text">Execution task: <code>{plan.execution_task_id}</code></p>}
-              <div className="plan-actions">{plan.status === "draft" && <button className="ghost" onClick={() => void approvePlan(plan.id)}>Approve plan</button>}{plan.status === "approved" && <button className="primary" onClick={() => void executePlan(plan.id)}>Approve & execute</button>}{plan.status === "executing" && <button className="ghost" onClick={() => setActivePage("runs")}>View execution</button>}</div>
+              <div className="plan-actions">{plan.status === "draft" && <button className="primary" onClick={() => void executePlan(plan.id)}>Run plan</button>}{plan.status === "approved" && <button className="primary" onClick={() => void executePlan(plan.id)}>Execute plan</button>}{plan.status === "executing" && <button className="ghost" onClick={() => setActivePage("runs")}>View execution</button>}</div>
             </article>)}
           </section>
           <section className={"panel task-panel " + (activePage === "reasoning" ? "" : "page-hidden")}>
             <div className="panel-title"><div><strong>Plan & decisions</strong><span className="muted small-text">Auditable execution record</span></div></div>
             <p className="muted review-help">This page shows the agent's declared plan, tool activity, outputs, errors, and verification events when the runtime emits them. It does not expose private internal chain-of-thought.</p>
+            <div className="subagent-board">
+              <div className="history-heading"><strong>Subagents & child tasks</strong><span className="muted small-text">{subagentTasks.filter((item) => item.run_id === runId).length} tracked</span></div>
+              {subagentTasks.filter((item) => item.run_id === runId).length === 0
+                ? <p className="empty-state compact">Delegated child tasks appear here when the Supervisor spawns them.</p>
+                : subagentTasks.filter((item) => item.run_id === runId).map((child) => (
+                  <article className="subagent-row" key={child.id}>
+                    <div className="subagent-row-head">
+                      <strong>{child.name}</strong>
+                      <span className={"status-pill " + child.status}>{child.status}</span>
+                    </div>
+                    {child.prompt && <p>{child.prompt}</p>}
+                    {child.summary && <small>{child.summary}</small>}
+                    <code>{child.id}</code>
+                  </article>
+                ))}
+            </div>
             <div className="event-list">
               {[...runEvents, ...taskEvents].map((item, index) => (
                 <article className="event-row" key={index}><time>{item.time}</time><strong>{item.event}</strong><pre>{item.data}</pre></article>
@@ -1341,12 +2032,12 @@ export default function App() {
           </section>
           <section className="panel side-card">
             <p className="eyebrow">EXECUTION POLICY</p>
-            <h2>Approval first</h2>
+            <h2>Continuous within project scope</h2>
             <ul className="policy-list">
               <li>Project-scoped context</li>
               <li>Isolated coding workspaces</li>
               <li>Visible task progress</li>
-              <li>Explicit approval for external writes</li>
+              <li>Owner approval for merge, production deploy and destructive changes</li>
             </ul>
           </section>
         </aside>

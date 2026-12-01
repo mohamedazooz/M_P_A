@@ -26,6 +26,10 @@ class Settings(BaseSettings):
         default="openrouter/particle-ai/particle-1:free",
         validation_alias="OPENHANDS_LLM_MODEL",
     )
+    openrouter_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="OPENROUTER_API_KEY")
+    gemini_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GEMINI_API_KEY")
+    kaggle_api_token: SecretStr = Field(default=SecretStr(""), validation_alias="KAGGLE_API_TOKEN")
+    hf_token: SecretStr = Field(default=SecretStr(""), validation_alias="HF_TOKEN")
     openhands_llm_api_key: SecretStr = Field(
         default=SecretStr(""), validation_alias="OPENHANDS_LLM_API_KEY"
     )
@@ -46,15 +50,12 @@ class Settings(BaseSettings):
     poll_interval_seconds: float = Field(default=2.0, ge=1.0, le=10.0)
     test_command: str = ""
     test_timeout_seconds: int = Field(default=900, ge=30, le=7200)
-    telegram_bot_token: SecretStr = Field(default=SecretStr(""), validation_alias="TELEGRAM_BOT_TOKEN")
-    telegram_dashboard_bot_token: SecretStr = Field(
-        default=SecretStr(""), validation_alias="TELEGRAM_DASHBOARD_BOT_TOKEN"
+    telegram_bot_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="TELEGRAM_BOT_TOKEN"
     )
     telegram_allowed_users: str = Field(default="", validation_alias="TELEGRAM_ALLOWED_USERS")
+    telegram_home_channel: str = Field(default="", validation_alias="TELEGRAM_HOME_CHANNEL")
     telegram_dashboard_refresh_seconds: float = Field(default=30.0, ge=10.0, le=600.0)
-    telegram_webhook_base_url: str = Field(default="", validation_alias="MPA_TELEGRAM_WEBHOOK_BASE_URL")
-    telegram_webhook_secret: SecretStr = Field(default=SecretStr(""), validation_alias="MPA_TELEGRAM_WEBHOOK_SECRET")
-    telegram_webhook_listen_port: int = Field(default=8090, ge=1024, le=65535, validation_alias="MPA_TELEGRAM_WEBHOOK_LISTEN_PORT")
     web_ui_url: str = Field(default="", validation_alias="MPA_WEB_UI_URL")
 
 
