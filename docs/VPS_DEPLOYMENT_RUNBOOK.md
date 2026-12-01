@@ -76,7 +76,23 @@ A     mpa     102.206.132.212     TTL 300
 
 Verify from any machine: `dig +short mpa.manhattanschool.net`
 
-## 3. Log in and bootstrap the server
+## 3. Deploy — fast path (one command)
+
+After logging in as in section 2 (same-machine session, from the server shell):
+
+```bash
+sudo apt-get update && sudo apt-get install -y git curl
+git clone https://github.com/mohamedazooz/M_P_A.git /opt/mpa/M_P_A
+git clone https://github.com/openhands/openhands-sdk.git /opt/mpa/openhands-sdk
+cd /opt/mpa/M_P_A
+sudo MPA_DEPLOY_USER=machsol bash scripts/vps_deploy.sh
+```
+
+The script asks for your keys (OpenRouter, the two Telegram bot tokens, your
+Telegram user id, the owner UI password), generates every other secret on the
+server, creates the swap file, registers the webhook, and prints the final URLs.
+
+Manual step-by-step (equivalent):
 
 ```bash
 ssh machsol@102.206.132.212
