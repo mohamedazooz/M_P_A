@@ -6,7 +6,41 @@ Target: the existing Ubuntu server that already serves
 **Hard rule: never start the Caddy profile on this server.** Ports 80/443
 belong to the school website. M_P_A runs behind the existing nginx.
 
-## 0. Architecture on this host
+## 0. Resource budget and school-site safety
+
+Measured from `infra/compose.yaml` (every service carries `mem_limit` + `cpus`):
+
+| Set | RAM ceiling | CPUs |
+|---|---|---|
+| assistant + telegram + backups + observability | ~3.5 GB | ~1.9 |
+| + one OpenHands coding container (768 MB cap each) | +0.75–1.5 GB | +0.5 |
+| worst case (all profiles) | 3.66 GB | 2.15 |
+
+- **Minimum host: 2 vCPU / 4 GB RAM + 4 GB swap. Comfortable: 8 GB.**
+- Enable swap before first start (protects the school site if MPA spikes):
+  `sudo fallocate -l 4G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`
+- **Disk: keep 20 GB free.** Images ~2–3 GB; Postgres data, project worktrees,
+  and 14-day backups grow slowly; the weekly prune cron + backup retention cap it.
+- Check at any time: `free -h`, `df -h /opt`, `docker stats --no-stream`.
+
+Why the school site is safe:
+
+1. Every M_P_A port binds to `127.0.0.1` only (8080/8081/8090/3080/5432) —
+   zero conflict with nginx's 80/443; nothing M_P_A runs is reachable directly
+   from the internet.
+2. nginx is only ever **added to**, never restarted blindly: every change goes
+   through `nginx -t` (syntax gate) before `systemctl reload`, and `certbot
+   --nginx -d mpa.manhattanschool.net` issues a separate certificate without
+   touching the school site's existing one.
+3. Docker cgroup caps mean an M_P_A memory spike kills the M_P_A container,
+   not host processes; swap absorbs bursts.
+4. If M_P_A crashes entirely, nginx returns 502 on `mpa.manhattanschool.net`
+   and `/agent_api/*` only — the school site has its own server block.
+5. The compose internal network is `172.28.0.0/24`; if the host already runs
+   other Docker stacks, check for subnet collisions with
+   `docker network ls && docker network inspect bridge`.
+
+## 0b. Architecture on this host
 
 ```
 Internet
