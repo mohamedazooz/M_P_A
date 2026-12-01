@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     telegram_webhook_base_url: str = Field(default="", validation_alias="MPA_TELEGRAM_WEBHOOK_BASE_URL")
     telegram_webhook_secret: SecretStr = Field(default=SecretStr(""), validation_alias="MPA_TELEGRAM_WEBHOOK_SECRET")
     telegram_webhook_listen_port: int = Field(default=8090, ge=1024, le=65535, validation_alias="MPA_TELEGRAM_WEBHOOK_LISTEN_PORT")
+    web_ui_url: str = Field(default="", validation_alias="MPA_WEB_UI_URL")
 
 
 @lru_cache

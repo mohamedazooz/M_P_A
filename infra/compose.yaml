@@ -1,4 +1,4 @@
-# Local stack. DBOS uses PostgreSQL for durable workflows; no Temporal Cloud, Redis, or payment card.
+﻿# Local stack. DBOS uses PostgreSQL for durable workflows; no Temporal Cloud, Redis, or payment card.
 services:
   research-egress-proxy:
     build:
@@ -17,8 +17,7 @@ services:
       - /var/cache/squid:uid=13,gid=13,mode=0755
       - /tmp:uid=13,gid=13,mode=1777
     networks:
-      research_internal:
-        ipv4_address: 172.28.0.2
+      research_internal: {}
       research_egress: {}
     healthcheck:
       test: ["CMD-SHELL", "squidclient -h 127.0.0.1 -p 3128 mgr:info >/dev/null 2>&1 || exit 1"]
@@ -96,7 +95,7 @@ services:
       - "--proxy-server"
       - "http://research-egress-proxy:3128"
       - "--allowed-hosts"
-      - "playwright-mcp,mpa-playwright-mcp,localhost,127.0.0.1"
+      - "playwright-mcp,mpa-playwright-mcp,localhost,127.0.0.1,playwright-mcp:8931,mpa-playwright-mcp:8931,localhost:8931,127.0.0.1:8931"
       - "--isolated"
     depends_on:
       research-egress-proxy:
@@ -146,6 +145,7 @@ services:
       MPA_ENVIRONMENT: ${MPA_ENVIRONMENT:-development}
       MPA_DATABASE_URL: ${MPA_DATABASE_URL_DOCKER:-postgresql+asyncpg://mpa:change-me-locally@postgres:5432/mpa}
       MPA_TASK_DISPATCHER_URL: "http://task-worker:8091"
+      MPA_ARTIFACTS_ROOT: "/workspace/artifacts"
       MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
@@ -158,6 +158,8 @@ services:
         condition: service_healthy
       task-worker:
         condition: service_healthy
+    volumes:
+      - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts:ro
     ports:
       - "127.0.0.1:8080:8080"
     healthcheck:
@@ -209,11 +211,14 @@ services:
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      HERMES_LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-${LANGFUSE_HOST:-http://langfuse:3000}}
+      HERMES_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      HERMES_LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      HERMES_LANGFUSE_CAPTURE: ${HERMES_LANGFUSE_CAPTURE:-metadata}
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
@@ -240,12 +245,17 @@ services:
     build:
       context: ../../openhands-sdk
       dockerfile_inline: |
+        FROM docker:cli AS docker_cli
         FROM ghcr.io/astral-sh/uv:latest AS uv
         FROM python:3.12-slim
         COPY --from=uv /uv /uvx /bin/
+        COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
         WORKDIR /opt/openhands
         COPY . .
-        RUN uv sync --frozen --package openhands-agent-server --no-dev
+        RUN apt-get update \
+            && apt-get install -y --no-install-recommends git \
+            && rm -rf /var/lib/apt/lists/* \
+            && uv sync --frozen --package openhands-agent-server --no-dev
         ENV HOME=/opt/openhands
         EXPOSE 8000
         CMD ["uv", "run", "--frozen", "--package", "openhands-agent-server", "agent-server", "--host", "0.0.0.0", "--port", "8000"]
@@ -259,7 +269,9 @@ services:
       OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-768m}
       OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
       OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
+      OH_CONVERSATION_IMAGE: "ghcr.io/openhands/agent-server:latest-python-minimal"
       OH_ENABLE_BROWSER: "false"
+      OH_PRELOAD_TOOLS: "false"
       OH_CONVERSATION_IDLE_TTL_SECONDS: "300"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -269,8 +281,8 @@ services:
       - "8000"
     security_opt:
       - no-new-privileges:true
-    cpus: 0.15
-    mem_limit: 256m
+    cpus: 0.50
+    mem_limit: 512m
 
   task-worker:
     build:

@@ -1,0 +1,137 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e6]: M
+      - generic [ref=e7]:
+        - strong [ref=e8]: M_P_A
+        - generic [ref=e9]: Personal Agent
+    - generic [ref=e10]:
+      - generic [ref=e12]: Agent ready
+      - combobox "Active project" [ref=e13]:
+        - option "General chat" [selected]
+        - option "Intiligence MCP"
+        - option "M_P_A"
+        - option "Solana HFT"
+      - button "+ New chat" [ref=e14] [cursor=pointer]
+      - button "Sign out" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - complementary [ref=e17]:
+      - generic [ref=e18]:
+        - generic [ref=e19]: PROJECTS
+        - generic [ref=e20]: "3"
+      - button "◎ General" [ref=e21] [cursor=pointer]:
+        - generic [ref=e22]: ◎
+        - generic [ref=e23]: General
+      - button "I Intiligence MCP" [ref=e62] [cursor=pointer]:
+        - generic [ref=e63]: I
+        - generic [ref=e64]: Intiligence MCP
+      - button "M M_P_A" [ref=e65] [cursor=pointer]:
+        - generic [ref=e66]: M
+        - generic [ref=e67]: M_P_A
+      - button "S Solana HFT" [ref=e68] [cursor=pointer]:
+        - generic [ref=e69]: S
+        - generic [ref=e70]: Solana HFT
+      - generic [ref=e24]:
+        - generic [ref=e25]: RECENT CHATS
+        - button "Create new chat" [ref=e26] [cursor=pointer]: +
+      - generic [ref=e27]:
+        - button "◌ Reply with exactly MPA_E2E_OK. Do not call tools. General · 01/12/2026" [ref=e83] [cursor=pointer]:
+          - generic [ref=e78]: ◌
+          - generic [ref=e79]:
+            - strong [ref=e80]: Reply with exactly MPA_E2E_OK. Do not call tools.
+            - generic [ref=e81]: General · 01/12/2026
+        - button "◌ Welcome chat General · 01/12/2026" [ref=e71] [cursor=pointer]:
+          - generic [ref=e72]: ◌
+          - generic [ref=e73]:
+            - strong [ref=e74]: Welcome chat
+            - generic [ref=e75]: General · 01/12/2026
+      - generic [ref=e29]:
+        - generic [ref=e30]: WORKSPACE
+        - generic [ref=e31]:
+          - button "Chat" [ref=e32] [cursor=pointer]
+          - button "Coding tasks" [ref=e33] [cursor=pointer]
+          - button "Activity" [active] [ref=e34] [cursor=pointer]
+          - button "Plans & To-do" [ref=e35] [cursor=pointer]
+          - button "Review & fix" [ref=e36] [cursor=pointer]
+          - button "Decisions" [ref=e37] [cursor=pointer]
+          - button "System map" [ref=e38] [cursor=pointer]
+    - generic [ref=e39]:
+      - generic [ref=e40]:
+        - generic [ref=e41]:
+          - paragraph [ref=e42]: M_P_A PERSONAL AGENT
+          - heading "Reply with exactly MPA_E2E_OK. Do not call tools." [level=1] [ref=e84]
+          - paragraph [ref=e44]: Ask naturally. I can research, plan, use project tools, and carry out approved work.
+        - generic [ref=e45]:
+          - button "Start live voice" [ref=e46] [cursor=pointer]
+          - generic [ref=e47]: Microphone access required
+      - generic [ref=e89]:
+        - generic [ref=e90]:
+          - generic [ref=e91]:
+            - strong [ref=e92]: Live execution
+            - generic [ref=e93]: Run events
+          - generic [ref=e94]:
+            - code [ref=e95]: run_78b88f8ba2eb4342b50ef0690f45b608
+            - button "Stop run" [ref=e96] [cursor=pointer]
+        - generic [ref=e97]:
+          - generic [ref=e98]:
+            - strong [ref=e99]: Recent Hermes runs
+            - generic [ref=e100]: 1 saved locally
+          - button "Global chat run_78b88f8ba2eb4342b50ef0690f45b608 running" [ref=e101] [cursor=pointer]:
+            - generic [ref=e102]:
+              - strong [ref=e103]: Global chat
+              - generic [ref=e104]: run_78b88f8ba2eb4342b50ef0690f45b608
+            - emphasis [ref=e105]: running
+        - generic [ref=e106]:
+          - generic [ref=e107]: stream closed
+          - generic [ref=e108]: 7 events received
+        - generic [ref=e109]:
+          - article [ref=e110]:
+            - time [ref=e111]: 05:12:49
+            - strong [ref=e112]: message
+            - generic [ref=e113]: "{\"event\": \"run.completed\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094769.3540926, \"output\": \"MPA_E2E_OK\", \"usage\": {\"input_tokens\": 11540, \"output_tokens\": 147, \"total_tokens\": 11687}, \"runtime\": {\"provider\": \"\", \"model\": \"\", \"route_source\": \"global\"}, \"completed\": true, \"partial\": false, \"interrupted\": false, \"seq\": 6}"
+          - article [ref=e114]:
+            - time [ref=e115]: 05:12:48
+            - strong [ref=e116]: message
+            - generic [ref=e117]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.6706483, \"delta\": \"_OK\", \"seq\": 5}"
+          - article [ref=e118]:
+            - time [ref=e119]: 05:12:48
+            - strong [ref=e120]: message
+            - generic [ref=e121]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.670334, \"delta\": \"E\", \"seq\": 4}"
+          - article [ref=e122]:
+            - time [ref=e123]: 05:12:48
+            - strong [ref=e124]: message
+            - generic [ref=e125]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.6691172, \"delta\": \"2\", \"seq\": 3}"
+          - article [ref=e126]:
+            - time [ref=e127]: 05:12:48
+            - strong [ref=e128]: message
+            - generic [ref=e129]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.667211, \"delta\": \"_E\", \"seq\": 2}"
+          - article [ref=e130]:
+            - time [ref=e131]: 05:12:48
+            - strong [ref=e132]: message
+            - generic [ref=e133]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.541222, \"delta\": \"A\", \"seq\": 1}"
+          - article [ref=e134]:
+            - time [ref=e135]: 05:12:48
+            - strong [ref=e136]: message
+            - generic [ref=e137]: "{\"event\": \"message.delta\", \"run_id\": \"run_78b88f8ba2eb4342b50ef0690f45b608\", \"timestamp\": 1796094768.5397475, \"delta\": \"MP\", \"seq\": 0}"
+    - complementary [ref=e138]:
+      - generic [ref=e139]:
+        - paragraph [ref=e140]: CONNECTED RUNTIME
+        - heading "Hermes Agent" [level=2] [ref=e141]
+        - paragraph [ref=e142]: Primary assistant for reasoning, memory, skills, and messaging channels.
+        - generic [ref=e143]:
+          - generic [ref=e144]: Telegram · token needed
+          - generic [ref=e145]: MCP tools
+          - generic [ref=e146]: Persistent memory
+          - generic [ref=e147]: API run streaming
+      - generic [ref=e148]:
+        - paragraph [ref=e149]: LIVE SESSION
+        - heading "off" [level=2] [ref=e150]
+        - paragraph [ref=e151]: Voice uses WebRTC and a short-lived client secret. Permanent provider credentials remain on the server.
+      - generic [ref=e152]:
+        - paragraph [ref=e153]: EXECUTION POLICY
+        - heading "Approval first" [level=2] [ref=e154]
+        - list [ref=e155]:
+          - listitem [ref=e156]: Project-scoped context
+          - listitem [ref=e157]: Isolated coding workspaces
+          - listitem [ref=e158]: Visible task progress
+          - listitem [ref=e159]: Explicit approval for external writes

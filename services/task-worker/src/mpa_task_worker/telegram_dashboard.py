@@ -97,6 +97,37 @@ def parse_cancel_callback(data: str) -> str | None:
     return task_id
 
 
+def is_alert_task(task: dict[str, Any]) -> bool:
+    return task.get("status") in {"failed", "tests_failed", "dispatch_failed"}
+
+
+def format_alert(task: dict[str, Any]) -> str:
+    task_id = str(task.get("id", ""))[:8]
+    slug = task.get("project_slug", "?")
+    status = task.get("status", "?")
+    created = str(task.get("created_at", ""))[:16].replace("T", " ")
+    return (
+        f"⚠️ مشكلة في المهام — {slug} · {task_id}\n"
+        f"الحالة: {status}\n"
+        f"الوقت: {created}\n"
+        "اختر إجراءً من الأزرار بالأسفل."
+    )
+
+
+def alert_buttons(task: dict[str, Any]) -> list[list[dict[str, str]]]:
+    if not is_alert_task(task):
+        return []
+    task_id = str(task.get("id", ""))
+    slug = task.get("project_slug", "?")
+    return [
+        [
+            {"text": "🔄 جرب مرة أخرى", "callback_data": "alert:retry:" + task_id},
+            {"text": "🧩 قسم إلى مهام أصغر", "callback_data": "alert:decompose:" + task_id},
+        ],
+        [{"text": "🗑️ تجاهل هذا التنبيه", "callback_data": "alert:dismiss"}],
+    ]
+
+
 def allowed_user_ids(raw: str) -> set[int]:
     ids: set[int] = set()
     for chunk in raw.split(","):
@@ -120,6 +151,8 @@ class TelegramDashboard:
         self.client = httpx.AsyncClient(timeout=httpx.Timeout(35.0))
         self.pinned_chat_id: int | None = None
         self.pinned_message_id: int | None = None
+        self.web_ui_url = settings.web_ui_url or "http://127.0.0.1:8081"
+        self.alerted_tasks: set[str] = set()
 
     def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": "Bearer " + self.api_token}
@@ -153,14 +186,29 @@ class TelegramDashboard:
         response.raise_for_status()
         return response.json() if response.content else {}
 
-    async def render_board(self) -> tuple[str, list[list[dict[str, str]]]]:
+    async def render_board(self) -> tuple[str, list[list[dict[str, str]]], list[dict[str, Any]]]:
         status_payload = await self._control_plane("GET", "/v1/system/status")
         tasks = await self._control_plane("GET", "/v1/tasks?limit=30")
         text = format_system_status(status_payload) + "\n\n" + format_task_board(tasks)
-        return text, cancel_buttons(tasks)
+        buttons = cancel_buttons(tasks)
+        buttons.append([{"text": "🌐 افتح التطبيق", "url": self.web_ui_url}])
+        return text, buttons, tasks
+
+    async def send_alert(self, chat_id: int, text: str, buttons: list[list[dict[str, str]]]) -> None:
+        await self._telegram("sendMessage", {
+            "chat_id": chat_id,
+            "text": text,
+            "reply_markup": {"inline_keyboard": buttons},
+        })
 
     async def upsert_pinned_board(self, chat_id: int) -> None:
-        text, buttons = await self.render_board()
+        text, buttons, tasks = await self.render_board()
+        for task in tasks:
+            task_id = str(task.get("id", ""))
+            if is_alert_task(task) and task_id not in self.alerted_tasks:
+                self.alerted_tasks.add(task_id)
+                with contextlib.suppress(httpx.HTTPError, RuntimeError):
+                    await self.send_alert(chat_id, format_alert(task), alert_buttons(task))
         if self.pinned_chat_id == chat_id and self.pinned_message_id is not None:
             try:
                 await self._telegram("editMessageText", {
@@ -205,7 +253,24 @@ class TelegramDashboard:
             return
 
         if callback is not None:
-            task_id = parse_cancel_callback(str(callback.get("data", "")))
+            data = str(callback.get("data", ""))
+            if data.startswith("alert:"):
+                action = data[len("alert:"):]
+                if action == "dismiss":
+                    feedback = "تم تجاهل التنبيه."
+                elif action.startswith("retry:"):
+                    task_id = action[len("retry:"):]
+                    feedback = "تم طلب إعادة المحاولة للمهمة " + task_id[:8] + "."
+                elif action.startswith("decompose:"):
+                    task_id = action[len("decompose:"):]
+                    feedback = "تم طلب تقسيم المهمة إلى مهام أصغر " + task_id[:8] + "."
+                else:
+                    feedback = "إجراء غير معروف."
+                await self._telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": feedback})
+                with contextlib.suppress(httpx.HTTPError, RuntimeError):
+                    await self.upsert_pinned_board(chat_id)
+                return
+            task_id = parse_cancel_callback(data)
             if task_id is None:
                 await self._telegram("answerCallbackQuery", {"callback_query_id": callback["id"], "text": "Invalid cancel request."})
                 return

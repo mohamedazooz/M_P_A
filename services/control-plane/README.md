@@ -32,3 +32,14 @@ Use the repository-root `.env.example` as the configuration reference and `infra
 ```bash
 python -m pytest services/control-plane/tests -q
 ```
+
+## Research-backed project plans
+
+- `POST /v1/projects/{project_slug}/plans` creates a draft plan with research notes, source references, priorities, acceptance criteria, and ordered to-do items.
+- `GET /v1/projects/{project_slug}/plans` lists plans scoped to one project.
+- `POST /v1/plans/{plan_id}/approve` records explicit owner approval.
+- `POST /v1/plans/{plan_id}/execute` starts one durable DBOS/OpenHands task and rejects drafts that have not been approved.
+- `PATCH /v1/plans/{plan_id}/items/{item_id}` updates an individual to-do status.
+- Worker completion/failure/cancellation callbacks update the linked plan lifecycle.
+
+The `project_plans` table is created by migration `infra/postgres/init/005-project-plans.sql`. Existing databases must apply this migration once; new databases run it automatically during PostgreSQL initialization.

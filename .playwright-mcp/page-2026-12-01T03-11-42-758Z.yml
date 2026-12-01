@@ -1,0 +1,54 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e6]: M
+      - generic [ref=e7]:
+        - strong [ref=e8]: M_P_A
+        - generic [ref=e9]: Personal Agent
+    - generic [ref=e10]:
+      - generic [ref=e12]: Connecting agent
+      - combobox "Active project" [ref=e13]:
+        - option "General chat" [selected]
+      - button "+ New chat" [ref=e14] [cursor=pointer]
+      - button "Sign out" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - complementary [ref=e17]:
+      - generic [ref=e18]:
+        - generic [ref=e19]: PROJECTS
+        - generic [ref=e20]: "0"
+      - button "◎ General" [ref=e21] [cursor=pointer]:
+        - generic [ref=e22]: ◎
+        - generic [ref=e23]: General
+      - generic [ref=e24]:
+        - generic [ref=e25]: RECENT CHATS
+        - button "Create new chat" [ref=e26] [cursor=pointer]: +
+      - paragraph [ref=e28]: No chats for this project yet.
+      - generic [ref=e29]:
+        - generic [ref=e30]: WORKSPACE
+        - generic [ref=e31]:
+          - button "Chat" [ref=e32] [cursor=pointer]
+          - button "Coding tasks" [ref=e33] [cursor=pointer]
+          - button "Activity" [ref=e34] [cursor=pointer]
+          - button "Plans & To-do" [ref=e35] [cursor=pointer]
+          - button "Review & fix" [ref=e36] [cursor=pointer]
+          - button "Decisions" [ref=e37] [cursor=pointer]
+          - button "System map" [ref=e38] [cursor=pointer]
+    - generic [ref=e39]:
+      - generic [ref=e40]:
+        - generic [ref=e41]:
+          - paragraph [ref=e42]: M_P_A PERSONAL AGENT
+          - heading "How can I help?" [level=1] [ref=e43]
+          - paragraph [ref=e44]: Ask naturally. I can research, plan, use project tools, and carry out approved work.
+        - generic [ref=e45]:
+          - button "Start live voice" [ref=e46] [cursor=pointer]
+          - generic [ref=e47]: Microphone access required
+      - generic [ref=e48]:
+        - generic [ref=e49]:
+          - strong [ref=e52]: Conversation
+          - generic [ref=e53]: Ready · text and voice
+        - generic [ref=e55]: Start a live voice session or send a message. The assistant can delegate work to Hermes without exposing service keys to the browser.
+        - generic [ref=e57]:
+          - textbox "Message M_P_A… (Enter to send, Shift+Enter for a new line)" [ref=e58]
+          - generic [ref=e59]:
+            - generic [ref=e60]: General assistant
+            - button "Send ↑" [disabled] [ref=e61]

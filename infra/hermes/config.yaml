@@ -1,12 +1,16 @@
-# Free-only OpenRouter inference. Never fall back to a paid provider.
+﻿# Free-only OpenRouter inference. Never fall back to a paid provider.
 model:
   provider: openrouter
-  default: particle-ai/particle-1:free
+  default: openrouter/free
 
 fallback_providers: []
 
+# Never let auxiliary calls silently switch to a paid OpenRouter SKU.
+auxiliary:
+  free_only: true
+
 provider_routing:
-  sort: throughput
+  sort: latency
   require_parameters: true
   data_collection: deny
 
@@ -18,7 +22,7 @@ mcp_servers:
   mpa_control_plane:
     url: "http://mcp-bridge:8092/mcp"
     headers:
-      Authorization: "${MPA_HERMES_MCP_TOKEN}"
+      Authorization: "Bearer ${MPA_HERMES_MCP_TOKEN}"
     connect_timeout: 15
     timeout: 60
     supports_parallel_tool_calls: false
@@ -58,3 +62,19 @@ mcp_servers:
     connect_timeout: 20
     timeout: 120
     trust: untrusted
+
+# Telegram is activated only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS
+# are supplied in the platform environment. Never enable allow-all access.
+display:
+  platforms:
+    telegram:
+      tool_progress: verbose
+      streaming: true
+      notifications: important
+
+streaming:
+  enabled: true
+
+plugins:
+  enabled:
+    - langfuse

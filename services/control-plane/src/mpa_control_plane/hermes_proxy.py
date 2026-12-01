@@ -51,10 +51,9 @@ class HermesGatewayClient:
 
         body = payload.model_dump(exclude_none=True, exclude={"project_slug"})
         headers = self._headers(idempotency_key)
-        if payload.project_slug:
-            headers["X-Hermes-Session-Key"] = f"mpa:owner:web:project:{payload.project_slug}"
-        else:
-            headers["X-Hermes-Session-Key"] = "mpa:owner:web:global"
+        scope = f"project:{payload.project_slug}" if payload.project_slug else "global"
+        session_suffix = f":session:{payload.session_id}" if payload.session_id else ""
+        headers["X-Hermes-Session-Key"] = f"mpa:owner:web:{scope}{session_suffix}"
 
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:

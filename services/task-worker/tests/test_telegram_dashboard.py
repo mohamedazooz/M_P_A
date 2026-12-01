@@ -1,8 +1,11 @@
 from mpa_task_worker.telegram_dashboard import (
+    alert_buttons,
     allowed_user_ids,
     cancel_buttons,
+    format_alert,
     format_system_status,
     format_task_board,
+    is_alert_task,
     parse_cancel_callback,
 )
 
@@ -99,3 +102,30 @@ def test_webhook_app_rejects_missing_or_wrong_secret():
     missing, wrong, ok = asyncio.run(run())
     assert (missing, wrong, ok) == (401, 401, 200)
     assert FastAPI is not None
+
+
+def test_is_alert_task_only_for_failure_statuses() -> None:
+    assert is_alert_task({"status": "failed"})
+    assert is_alert_task({"status": "tests_failed"})
+    assert is_alert_task({"status": "dispatch_failed"})
+    assert not is_alert_task({"status": "running"})
+    assert not is_alert_task({"status": "completed"})
+    assert not is_alert_task({"status": "cancelled"})
+
+
+def test_format_alert_includes_task_context() -> None:
+    task = _task("00000000-0000-4000-8000-000000000003", "tests_failed", slug="sample-project")
+    text = format_alert(task)
+    assert "sample-project" in text
+    assert "tests_failed" in text
+    assert "الوقت" in text
+
+
+def test_alert_buttons_offer_alternatives_only_for_failed_task() -> None:
+    task = _task("00000000-0000-4000-8000-000000000004", "failed")
+    buttons = alert_buttons(task)
+    callback_data = [b.get("callback_data", "") for row in buttons for b in row if "callback_data" in b]
+    assert any(d.startswith("alert:retry:") for d in callback_data)
+    assert any(d.startswith("alert:decompose:") for d in callback_data)
+    assert "alert:dismiss" in callback_data
+    assert alert_buttons({"status": "running"}) == []

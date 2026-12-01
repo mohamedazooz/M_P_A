@@ -46,7 +46,7 @@ async def test_start_run_uses_server_key_and_idempotency(monkeypatch) -> None:
     client = HermesGatewayClient(settings)
 
     result = await client.start_run(
-        HermesRunRequest(input="Review the current project", project_slug="solana-arb"),
+        HermesRunRequest(input="Review the current project", project_slug="solana-arb", session_id="session-abc"),
         idempotency_key="req-unique-001",
     )
 
@@ -55,8 +55,8 @@ async def test_start_run_uses_server_key_and_idempotency(monkeypatch) -> None:
     assert request["url"] == "http://hermes:8642/v1/runs"
     assert request["headers"]["Authorization"] == "Bearer hermes-server-key"
     assert request["headers"]["Idempotency-Key"] == "req-unique-001"
-    assert request["headers"]["X-Hermes-Session-Key"] == "mpa:owner:web:project:solana-arb"
-    assert request["json"] == {"input": "Review the current project"}
+    assert request["headers"]["X-Hermes-Session-Key"] == "mpa:owner:web:project:solana-arb:session:session-abc"
+    assert request["json"] == {"input": "Review the current project", "session_id": "session-abc"}
 
 
 @pytest.mark.asyncio

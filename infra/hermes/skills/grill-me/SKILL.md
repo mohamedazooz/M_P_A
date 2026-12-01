@@ -35,6 +35,9 @@ tasks.
 
 None. The skill works on any plan or raw idea.
 
+Context safety is mandatory (see **Context & State Protection** below): no
+decision may live only in the conversation transcript.
+
 ## Core Mechanic: Frontier Rounds
 
 Map the plan as a design tree. The **frontier** is every decision whose
@@ -83,6 +86,38 @@ downstream of it wait; ask the rest of the frontier now.
 - "What happens if the user does Z?" / "What if dependency X goes down?"
 - "What if volume is 100x expected?" / "What are the security implications?"
 
+## Context & State Protection (mandatory)
+
+Conversation context is lossy and can vanish on session restart, a model
+switch, or a provider rate-limit/timeout. Project state must survive all of
+those. So every grill-me round is also a checkpoint:
+
+1. **Persist every answered decision immediately.** After the user answers a
+   round, write each settled decision to **project memory**
+   (`project_memory` with `memory_type = "decision"`, `source = "grill-me"`),
+   scoped to the selected `project_slug`. Plain chat text is not durable;
+   the DB row is. Include: question title, chosen option, rejected options,
+   and the one-line rationale. Never keep an answer only in the transcript.
+2. **Persist the open frontier too.** Save the unresolved questions + the
+   current design tree (as `memory_type = "reasoning"`) so a fresh session
+   or a different model can resume exactly where this one stopped.
+3. **Watch context weight.** Before each new round, estimate remaining
+   context. If it is getting heavy, warn the user first:
+   "Context is getting heavy — saving state to project memory; we can resume
+   from this checkpoint." Then checkpoint and continue. Do not silently push
+   a giant prompt into the model and risk a context-overflow error.
+4. **Model switch / restart = reload, not restart.** If the model id,
+   provider key, or session changes mid-interview, reload the saved
+   decisions and open frontier from project memory BEFORE asking anything
+   new, and confirm the resumed state with the user in one short line.
+5. **Never lose project facts.** If a fact was discovered while grilling
+   (file paths, conventions, connected services), save it to project memory
+   (or project docs), not just inline in the questions.
+
+If the model provider fails (rate limit / context overflow) mid-round:
+checkpoint what is already settled, tell the user plainly what failed and
+what is safely saved, and offer to resume — do not discard the interview.
+
 ## Synthesis (when the frontier is empty)
 
 1. Summarize ALL decisions in bullet points
@@ -106,6 +141,9 @@ Do not act on the plan until the user confirms shared understanding.
    fine, look harder.
 6. **Not adapting to the user's language.** Interview in whatever language
    the user speaks.
+7. **Leaving decisions in the chat only.** Any answered question not written
+   to project memory is lost the moment the session restarts or the model is
+   switched. Persist before you move on.
 
 ## Verification
 

@@ -96,3 +96,19 @@ class TaskEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     task: Mapped[Task] = relationship(back_populates="events")
+
+
+class ProjectPlan(Base):
+    __tablename__ = "project_plans"
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    summary: Mapped[str] = mapped_column(Text, default="")
+    research_summary: Mapped[str] = mapped_column(Text, default="")
+    references: Mapped[list[dict[str, Any]]] = mapped_column(JSON_VALUE, default=list)
+    plan_items: Mapped[list[dict[str, Any]]] = mapped_column(JSON_VALUE, default=list)
+    status: Mapped[str] = mapped_column(String(32), default="draft", index=True)
+    execution_task_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())

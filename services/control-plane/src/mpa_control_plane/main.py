@@ -20,6 +20,7 @@ from .database import engine
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
 from .sessions import router as sessions_router
 from .tasks import router as tasks_router
+from .plans import router as plans_router
 
 settings_at_start = get_settings()
 app = FastAPI(
@@ -40,6 +41,7 @@ app.add_middleware(
 )
 app.include_router(tasks_router)
 app.include_router(sessions_router)
+app.include_router(plans_router)
 
 
 class LoginRequest(BaseModel):

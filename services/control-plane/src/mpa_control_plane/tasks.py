@@ -12,7 +12,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import require_api_token, require_authenticated_read, require_authenticated_write
 from .database import SessionLocal, get_db_session
-from .models import Project, ProjectMemory, Task, TaskEvent
+from .config import get_settings
+from .models import Project, ProjectMemory, ProjectPlan, Task, TaskEvent
 from .schemas import ProjectCreate, ProjectMemoryCreate, ProjectMemoryView, ProjectView, TaskCreate, TaskEventCreate, TaskEventView, TaskView
 from .queue_client import cancel_task_job, start_task_job
 
@@ -279,6 +280,37 @@ async def get_task(
     return _task_view(found[0], found[1])
 
 
+@router.get("/v1/tasks/{task_id}/artifact")
+async def get_task_artifact(
+    task_id: UUID,
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    session: Annotated[AsyncSession, Depends(get_db_session)],
+) -> dict:
+    row = await session.execute(
+        select(Task, Project)
+        .join(Project, Task.project_id == Project.id)
+        .where(Task.id == task_id)
+    )
+    found = row.first()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    task, project = found
+    root = get_settings().artifacts_root.resolve()
+    artifact_path = (root / project.slug / (str(task.id) + ".json")).resolve()
+    if root not in artifact_path.parents:
+        raise HTTPException(status_code=400, detail="Invalid artifact path")
+    if not artifact_path.is_file():
+        raise HTTPException(status_code=404, detail="Task artifact is not available yet")
+    if artifact_path.stat().st_size > 12 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Task artifact exceeds the read limit")
+    try:
+        artifact = json.loads(await asyncio.to_thread(artifact_path.read_text, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=500, detail="Unable to read task artifact") from exc
+    if not isinstance(artifact, dict) or str(artifact.get("task_id")) != str(task.id):
+        raise HTTPException(status_code=500, detail="Task artifact failed integrity validation")
+    return artifact
+
 @router.get("/v1/tasks/{task_id}/events/recent", response_model=list[TaskEventView])
 async def list_recent_task_events(
     task_id: UUID,
@@ -397,6 +429,17 @@ async def append_internal_task_event(
         task.error = None
     elif payload.event_type == "task.failed":
         task.error = payload.payload
+
+    linked_plan = await session.scalar(
+        select(ProjectPlan).where(ProjectPlan.execution_task_id == str(task.id))
+    )
+    if linked_plan is not None:
+        if payload.event_type == "task.completed":
+            linked_plan.status = "completed"
+        elif payload.event_type == "task.failed":
+            linked_plan.status = "failed"
+        elif payload.event_type == "task.cancelled":
+            linked_plan.status = "cancelled"
 
     session.add(
         TaskEvent(
