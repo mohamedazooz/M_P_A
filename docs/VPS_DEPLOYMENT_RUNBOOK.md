@@ -6,7 +6,7 @@ Target: the existing Ubuntu server that already serves
 **Hard rule: never start the Caddy profile on this server.** Ports 80/443
 belong to the school website. M_P_A runs behind the existing nginx.
 
-## 0. Resource budget and school-site safety
+## 0. School-site impact assessment and resource budget
 
 Measured from `infra/compose.yaml` (every service carries `mem_limit` + `cpus`):
 
@@ -40,7 +40,19 @@ Why the school site is safe:
    other Docker stacks, check for subnet collisions with
    `docker network ls && docker network inspect bridge`.
 
-## 0b. Architecture on this host
+Impact matrix (what each guarantee actually covers):
+
+| Failure scenario | Effect on the school site |
+|---|---|
+| M_P_A container crash / OOM | None — its cgroup cap absorbs it; nginx untouched |
+| M_P_A CPU spike | Bounded by `cpus` caps; school latency unaffected |
+| Bad M_P_A nginx block | Caught by `nginx -t`; reload never happens |
+| Subdomain TLS failure | Only `mpa.*` affected; school cert is separate |
+| M_P_A Postgres disk growth | Prune cron + 14-day retention cap it |
+| Whole M_P_A stack down | 502 on `mpa.*` and `/agent_api/*` only |
+| Docker daemon restart | M_P_A containers restart (`unless-stopped`); nginx is a host service, unaffected |
+
+## 1. Architecture on this host
 
 ```
 Internet
@@ -54,7 +66,7 @@ Internet
        control-plane 8080 · web 8081 · dashboard 8090 · postgres (internal)
 ```
 
-## 1. DNS (do first — takes minutes to propagate)
+## 2. DNS (do first — takes minutes to propagate)
 
 At the school domain's DNS panel add:
 
@@ -64,7 +76,7 @@ A     mpa     102.206.132.212     TTL 300
 
 Verify from any machine: `dig +short mpa.manhattanschool.net`
 
-## 2. Log in and bootstrap the server
+## 3. Log in and bootstrap the server
 
 ```bash
 ssh machsol@102.206.132.212
@@ -84,7 +96,7 @@ and adds a weekly Docker prune cron. It does not touch nginx.
 
 Log out and back in for the docker group to apply.
 
-## 3. Create the VPS `.env` (do NOT copy the Windows one)
+## 4. Create the VPS `.env` (do NOT copy the Windows one)
 
 ```bash
 cd /opt/mpa/M_P_A
@@ -125,7 +137,7 @@ Owner password hash: `python3 -c "import argon2; ..." ` or locally run
 python3 scripts/check_env.py --profiles assistant,telegram,observability
 ```
 
-## 4. nginx: subdomain (UI) + path (webhook)
+## 5. nginx: subdomain (UI) + path (webhook)
 
 Subdomain `mpa.manhattanschool.net` (recommended for the web UI):
 
@@ -142,7 +154,7 @@ then `nginx -t && systemctl reload nginx`. The dashboard automatically
 registers `https://www.manhattanschool.net/agent_api/telegram/webhook` with
 Telegram on startup.
 
-## 5. Start the stack (NO caddy profile on this host)
+## 6. Start the stack (NO caddy profile on this host)
 
 ```bash
 cd /opt/mpa/M_P_A/infra
@@ -154,7 +166,7 @@ docker compose -f compose.yaml -f compose.hardened.yaml \
   --profile assistant --profile telegram --profile backups up -d
 ```
 
-## 6. Verification checklist
+## 7. Verification checklist
 
 ```bash
 curl -s http://127.0.0.1:8080/healthz                      # control plane
@@ -171,7 +183,7 @@ docker logs mpa-telegram-dashboard --tail 20               # webhook registered
 - Restore drill: `docker run --rm -v /opt/mpa/backups:/backups -v mpa_postgres_data:/target alpine ls /backups`
   then restore into a scratch database and compare counts.
 
-## 7. Post-deployment hardening (strongly recommended)
+## 8. Post-deployment hardening (strongly recommended)
 
 1. **SSH keys**: `ssh-keygen -t ed25519` locally, copy the public key to
    `~machsol/.ssh/authorized_keys`, then disable password auth:
@@ -184,7 +196,7 @@ docker logs mpa-telegram-dashboard --tail 20               # webhook registered
 5. Backups: `/opt/mpa/backups` holds daily `pg_dump -Fc` files with retention;
    copy them off-server (rsync to another machine or object storage).
 
-## 8. Known limitations on this host
+## 9. Known limitations on this host
 
 - The Caddy `vps` profile is for dedicated servers only; on this shared host
   nginx is the edge.
