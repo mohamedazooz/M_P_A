@@ -13,15 +13,20 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import secrets
 import signal
 from typing import Any
 
 import httpx
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from .config import get_settings
 
 TERMINAL_STATUSES = {"completed", "failed", "cancelled", "tests_failed", "dispatch_failed"}
 ACTIVE_STATUSES = {"queued", "dispatching", "running", "streaming"}
+WEBHOOK_PATH = "/telegram/webhook"
 
 STATUS_ICONS = {
     "queued": "⏳",
@@ -104,7 +109,10 @@ def allowed_user_ids(raw: str) -> set[int]:
 class TelegramDashboard:
     def __init__(self) -> None:
         settings = get_settings()
-        self.bot_token = settings.telegram_bot_token.get_secret_value()
+        self.bot_token = (
+            settings.telegram_dashboard_bot_token.get_secret_value()
+            or settings.telegram_bot_token.get_secret_value()
+        )
         self.allowed = allowed_user_ids(settings.telegram_allowed_users)
         self.control_plane_url = settings.control_plane_url.rstrip("/")
         self.api_token = settings.api_token.get_secret_value()
@@ -233,7 +241,10 @@ class TelegramDashboard:
 
     async def run(self) -> None:
         if not self.bot_token:
-            raise RuntimeError("TELEGRAM_BOT_TOKEN is not configured")
+            raise RuntimeError(
+                "TELEGRAM_DASHBOARD_BOT_TOKEN is not configured; a dedicated bot is"
+                " required when the Hermes gateway polls the same token"
+            )
         if not self.allowed:
             raise RuntimeError("TELEGRAM_ALLOWED_USERS is empty; deny-by-default blocks every user")
         offset = 0
@@ -264,8 +275,94 @@ class TelegramDashboard:
         await self.client.aclose()
 
 
+def build_webhook_app(dashboard: TelegramDashboard) -> FastAPI:
+    webhook_app = FastAPI(title="M_P_A Telegram Dashboard Webhook", docs_url=None, redoc_url=None)
+    pending = getattr(dashboard, "_webhook_secret", "")
+
+    @webhook_app.post(WEBHOOK_PATH)
+    async def receive_update(request: Request) -> JSONResponse:
+        supplied = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+        if not pending or not secrets.compare_digest(supplied, pending):
+            return JSONResponse(status_code=401, content={"ok": False, "error": "unauthorized"})
+        try:
+            update = await request.json()
+        except ValueError:
+            return JSONResponse(status_code=400, content={"ok": False, "error": "invalid json"})
+        asyncio.get_running_loop().create_task(_safe_handle(dashboard, update))
+        return JSONResponse(content={"ok": True})
+
+    return webhook_app
+
+
+async def _safe_handle(dashboard: TelegramDashboard, update: dict[str, Any]) -> None:
+    with contextlib.suppress(httpx.HTTPError, RuntimeError, KeyError):
+        await dashboard.handle_update(update)
+
+
+def webhook_url(base_url: str) -> str:
+    return base_url.rstrip("/") + WEBHOOK_PATH
+
+
+async def run_webhook(dashboard: TelegramDashboard) -> None:
+    settings = get_settings()
+    if not dashboard.bot_token:
+        raise RuntimeError(
+            "TELEGRAM_DASHBOARD_BOT_TOKEN is not configured; a dedicated bot is"
+            " required when the Hermes gateway polls the same token"
+        )
+    if not dashboard.allowed:
+        raise RuntimeError("TELEGRAM_ALLOWED_USERS is empty; deny-by-default blocks every user")
+    if not settings.telegram_webhook_base_url.startswith("https://"):
+        raise RuntimeError("MPA_TELEGRAM_WEBHOOK_BASE_URL must be an https:// public URL")
+    if not settings.telegram_webhook_secret.get_secret_value():
+        raise RuntimeError("MPA_TELEGRAM_WEBHOOK_SECRET is required in webhook mode")
+
+    dashboard._webhook_secret = settings.telegram_webhook_secret.get_secret_value()
+    await dashboard._telegram("setWebhook", {
+        "url": webhook_url(settings.telegram_webhook_base_url),
+        "secret_token": settings.telegram_webhook_secret.get_secret_value(),
+        "allowed_updates": ["message", "callback_query"],
+    })
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(sig, stop.set)
+
+    async def pinned_refresh() -> None:
+        while not stop.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                if dashboard.pinned_chat_id is not None:
+                    with contextlib.suppress(httpx.HTTPError, RuntimeError):
+                        await dashboard.upsert_pinned_board(dashboard.pinned_chat_id)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.wait_for(stop.wait(), timeout=dashboard.refresh_seconds)
+
+    refresh_task = asyncio.create_task(pinned_refresh())
+    config = uvicorn.Config(
+        build_webhook_app(dashboard),
+        host="0.0.0.0",
+        port=settings.telegram_webhook_listen_port,
+        log_level="warning",
+    )
+    server = uvicorn.Server(config)
+    try:
+        await server.serve()
+    finally:
+        stop.set()
+        refresh_task.cancel()
+        with contextlib.suppress(httpx.HTTPError, RuntimeError, asyncio.CancelledError):
+            await dashboard._telegram("deleteWebhook", {})
+        await dashboard.client.aclose()
+
+
 def main() -> None:
-    asyncio.run(TelegramDashboard().run())
+    dashboard = TelegramDashboard()
+    if get_settings().telegram_webhook_base_url:
+        asyncio.run(run_webhook(dashboard))
+    else:
+        asyncio.run(dashboard.run())
 
 
 if __name__ == "__main__":

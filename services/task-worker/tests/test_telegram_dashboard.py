@@ -56,3 +56,46 @@ def test_allowed_user_ids_deny_by_default():
     assert allowed_user_ids("") == set()
     assert allowed_user_ids("garbage,, x") == set()
     assert allowed_user_ids("111, 222,notanumber") == {111, 222}
+
+
+def test_webhook_url_strips_trailing_slash():
+    from mpa_task_worker.telegram_dashboard import webhook_url
+
+    assert webhook_url("https://mpa.example.com/") == "https://mpa.example.com/telegram/webhook"
+    assert webhook_url("https://mpa.example.com") == "https://mpa.example.com/telegram/webhook"
+
+
+def test_webhook_app_rejects_missing_or_wrong_secret():
+    from fastapi import FastAPI
+
+    import mpa_task_worker.telegram_dashboard as td
+
+    dashboard = td.TelegramDashboard.__new__(td.TelegramDashboard)
+    dashboard._webhook_secret = "expected-secret"
+    app = td.build_webhook_app(dashboard)
+    from httpx import ASGITransport, AsyncClient
+
+    import pytest
+
+    @pytest.mark.anyio
+    async def run():
+        transport = ASGITransport(app=app)
+        async with AsyncClient(transport=transport, base_url="http://test") as client:
+            missing = await client.post("/telegram/webhook", json={})
+            wrong = await client.post(
+                "/telegram/webhook",
+                json={},
+                headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
+            )
+            ok = await client.post(
+                "/telegram/webhook",
+                json={"update_id": 1, "message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "/status"}},
+                headers={"X-Telegram-Bot-Api-Secret-Token": "expected-secret"},
+            )
+        return missing.status_code, wrong.status_code, ok.status_code
+
+    import asyncio
+
+    missing, wrong, ok = asyncio.run(run())
+    assert (missing, wrong, ok) == (401, 401, 200)
+    assert FastAPI is not None

@@ -47,8 +47,14 @@ class Settings(BaseSettings):
     test_command: str = ""
     test_timeout_seconds: int = Field(default=900, ge=30, le=7200)
     telegram_bot_token: SecretStr = Field(default=SecretStr(""), validation_alias="TELEGRAM_BOT_TOKEN")
+    telegram_dashboard_bot_token: SecretStr = Field(
+        default=SecretStr(""), validation_alias="TELEGRAM_DASHBOARD_BOT_TOKEN"
+    )
     telegram_allowed_users: str = Field(default="", validation_alias="TELEGRAM_ALLOWED_USERS")
     telegram_dashboard_refresh_seconds: float = Field(default=30.0, ge=10.0, le=600.0)
+    telegram_webhook_base_url: str = Field(default="", validation_alias="MPA_TELEGRAM_WEBHOOK_BASE_URL")
+    telegram_webhook_secret: SecretStr = Field(default=SecretStr(""), validation_alias="MPA_TELEGRAM_WEBHOOK_SECRET")
+    telegram_webhook_listen_port: int = Field(default=8090, ge=1024, le=65535, validation_alias="MPA_TELEGRAM_WEBHOOK_LISTEN_PORT")
 
 
 @lru_cache
