@@ -67,6 +67,7 @@ Updated: 2026-11-29
 - [ ] Configure MPA_TEST_COMMAND per project toolchain and verify a failing test genuinely blocks pull-request publication.
 - [ ] Verify the full-pipeline-planner skill end to end: one prompt to researched subtasks, persisted plan, sequential PRs, and verified reports.
 - [ ] Verify the hardened overlay on a real host: confirm the openhands agent server honors DOCKER_HOST through the socket proxy and enable the narrowest extra proxy permission if an API call is blocked.
+- [x] VPS plan adjusted for the shared school host (www.manhattanschool.net already served by nginx on 80/443): nginx stays the edge; added infra/nginx/mpa.manhattanschool.conf (subdomain UI + /agent_api webhook path), scripts/vps_bootstrap.sh (idempotent server prep that never binds 80/443 or edits nginx), a dedicated backups profile, and docs/VPS_DEPLOYMENT_RUNBOOK.md.
 - [ ] Verify the scraping runtime end to end with scripts/smoke_scraping.py against a live URL, and the SDK against a running control plane via scripts/mpa_client.py.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
