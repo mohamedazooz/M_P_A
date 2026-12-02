@@ -120,6 +120,26 @@ class GitHubAppClient:
                 "GITHUB_APP_INSTALLATION_ID, and a private-key value or path."
             )
         self.private_key = self.private_key.replace("\\n", "\n")
+        self._client: httpx.AsyncClient | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        # Reuse one connection pool across all GitHub calls in a PR: creating a
+        # client (and TLS handshake) per blob is prohibitively slow on a small
+        # VPS when a task touches dozens of files.
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(timeout=45.0)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
+
+    async def __aenter__(self) -> "GitHubAppClient":
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        await self.aclose()
 
     def app_jwt(self) -> str:
         now = int(time.time())
@@ -130,40 +150,39 @@ class GitHubAppClient:
         )
 
     async def installation_token(self, repository: str) -> str:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            response = await client.post(
-                f"{_GITHUB_API}/app/installations/{self.installation_id}/access_tokens",
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {self.app_jwt()}",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                },
-                json={"repositories": [repository]},
-            )
-            response.raise_for_status()
-            token = response.json().get("token")
-            if not isinstance(token, str) or not token:
-                raise RuntimeError("GitHub did not return an installation token.")
-            return token
+        response = await self._http().post(
+            f"{_GITHUB_API}/app/installations/{self.installation_id}/access_tokens",
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {self.app_jwt()}",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            json={"repositories": [repository]},
+            timeout=20.0,
+        )
+        response.raise_for_status()
+        token = response.json().get("token")
+        if not isinstance(token, str) or not token:
+            raise RuntimeError("GitHub did not return an installation token.")
+        return token
 
     async def request(self, method: str, path: str, token: str, **kwargs: Any) -> Any:
-        async with httpx.AsyncClient(timeout=45.0) as client:
-            response = await client.request(
-                method, _GITHUB_API + path,
-                headers={
-                    "Accept": "application/vnd.github+json",
-                    "Authorization": f"Bearer {token}",
-                    "X-GitHub-Api-Version": "2022-11-28",
-                },
-                **kwargs,
-            )
-            response.raise_for_status()
-            if not response.content:
-                return {}
-            result = response.json()
-            if not isinstance(result, (dict, list)):
-                raise RuntimeError("GitHub returned an invalid API response.")
-            return result
+        response = await self._http().request(
+            method, _GITHUB_API + path,
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {token}",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+            **kwargs,
+        )
+        response.raise_for_status()
+        if not response.content:
+            return {}
+        result = response.json()
+        if not isinstance(result, (dict, list)):
+            raise RuntimeError("GitHub returned an invalid API response.")
+        return result
 
     async def create_pull_request(
         self, *, repository_url: str, base_branch: str, base_commit: str,

@@ -2,7 +2,7 @@ import secrets
 from contextlib import asynccontextmanager
 from typing import Annotated, Any, Literal
 
-from dbos import DBOS, SetWorkflowID
+from dbos import DBOS, PropagateOtelContext, SetWorkflowID
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
@@ -21,6 +21,7 @@ from .kaggle_hf import (
     kaggle_push_kernel,
 )
 from .workflows import run_coding_task
+from .observability import configure_observability, shutdown_observability
 
 
 class StartJobRequest(BaseModel):
@@ -49,6 +50,8 @@ async def lifespan(app: FastAPI):
             "sys_db_pool_size": 4,
             "sys_db_polling_concurrency": 2,
             "log_level": "INFO",
+            "enable_otlp": tracing_provider is not None,
+            "otel_attribute_format": "semconv",
         }
     )
     DBOS.launch()
@@ -64,9 +67,11 @@ async def lifespan(app: FastAPI):
     finally:
         app.state.dbos_ready = False
         DBOS.destroy(workflow_completion_timeout_sec=10)
+        shutdown_observability(tracing_provider)
 
 
 app = FastAPI(title="M_P_A Durable Task Dispatcher", version="0.3.0", lifespan=lifespan)
+tracing_provider = configure_observability(app, "mpa-task-worker")
 
 
 async def require_service_token(
@@ -131,7 +136,9 @@ async def start_job(
     _identity: Annotated[str, Depends(require_service_token)],
 ):
     try:
-        with SetWorkflowID(request.workflow_id):
+        # DBOS persists only W3C trace context in workflow metadata. It does not
+        # add trace baggage to the user payload and survives queue/recovery hops.
+        with PropagateOtelContext(), SetWorkflowID(request.workflow_id):
             await DBOS.enqueue_workflow_async(
                 "mpa-coding-tasks", run_coding_task, request.payload
             )

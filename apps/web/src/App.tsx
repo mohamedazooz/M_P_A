@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import ArchitectureMap from "./ArchitectureMap";
+const ElevenLabsVoice = lazy(() => import("./ElevenLabsVoice"));
 
 type TranscriptItem = { role: "user" | "assistant" | "system"; text: string };
 const TranscriptMessage = memo(function TranscriptMessage({ item }: { item: TranscriptItem }) {
@@ -42,6 +43,7 @@ type SystemStatus = {
   inference: { provider: string; model?: string; ready: boolean };
   github: { app_ready: boolean };
   realtime: { ready: boolean; model: string };
+  elevenlabs?: { ready: boolean };
   worker: { concurrency: number };
 };
 
@@ -144,6 +146,8 @@ export default function App() {
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
+  const [voiceProvider, setVoiceProvider] = useState<"openai" | "elevenlabs">("openai");
+  const [elevenLabsActive, setElevenLabsActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeSessionRuns, setActiveSessionRuns] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -1175,6 +1179,11 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
   };
 
   const stopVoice = useCallback(() => {
+    if (voiceProvider === "elevenlabs") {
+      setElevenLabsActive(false);
+      setVoiceStatus("off");
+      return;
+    }
     channelRef.current?.close();
     channelRef.current = null;
     peerRef.current?.close();
@@ -1183,9 +1192,9 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     streamRef.current = null;
     if (audioRef.current) audioRef.current.srcObject = null;
     setVoiceStatus("off");
-  }, []);
+  }, [voiceProvider]);
 
-  const startVoice = async () => {
+  const startOpenAIVoice = async () => {
     setError("");
     try {
       setVoiceStatus("authorizing");
@@ -1248,6 +1257,21 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
       stopVoice();
       setError(err instanceof Error ? err.message : "Unable to start live voice.");
     }
+  };
+
+  const startElevenLabsVoice = async () => {
+    setError("");
+    setTranscript([]);
+    setVoiceStatus("authorizing");
+    setElevenLabsActive(true);
+  };
+
+  const startVoice = async () => {
+    if (voiceProvider === "elevenlabs") {
+      await startElevenLabsVoice();
+      return;
+    }
+    await startOpenAIVoice();
   };
 
   useEffect(() => {
@@ -1371,14 +1395,38 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
 
   useEffect(() => {
     if (authState !== "authenticated" || !sessionsLoaded || !selectedSessionId) return;
-    const currentTitle = sessions.find((item) => item.id === selectedSessionId)?.title || "New chat";
-    const firstUserMessage = transcript.find((item) => item.role === "user")?.text;
-    const title = currentTitle === "New chat" && firstUserMessage ? firstUserMessage.slice(0, 54) : currentTitle;
-    const updated = sessions.map((item) => item.id === selectedSessionId ? { ...item, title, project_slug: projectSlug, updated_at: new Date().toISOString(), transcript: transcript.slice(-100), run_history: runHistory.slice(0, 40) } : item).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-    setSessions(updated);
-    try { localStorage.setItem("mpa:owner:chat-sessions:v1", JSON.stringify(updated.slice(0, 80))); }
-    catch { setError("Browser storage is full; this chat may not persist after closing the tab."); }
+    // Assistant deltas update `transcript` on every streamed token. Debounce so
+    // the session list is not copied, re-sorted and persisted per character.
+    const timer = window.setTimeout(() => {
+      const firstUserMessage = transcript.find((item) => item.role === "user")?.text;
+      const nextTranscript = transcript.slice(-100);
+      const nextRunHistory = runHistory.slice(0, 40);
+      setSessions((items) => {
+        const current = items.find((item) => item.id === selectedSessionId);
+        if (!current) return items;
+        const title = current.title === "New chat" && firstUserMessage
+          ? firstUserMessage.slice(0, 54)
+          : current.title;
+        return items
+          .map((item) => item.id === selectedSessionId
+            ? { ...item, title, project_slug: projectSlug, updated_at: new Date().toISOString(), transcript: nextTranscript, run_history: nextRunHistory }
+            : item)
+          .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+      });
+    }, 500);
+    return () => window.clearTimeout(timer);
   }, [authState, sessionsLoaded, selectedSessionId, projectSlug, transcript, runHistory]);
+
+  useEffect(() => {
+    if (authState !== "authenticated" || !sessionsLoaded) return;
+    // Persist separately and debounce again so rapid session mutations do not
+    // block the main thread with repeated JSON serialisation of full chats.
+    const timer = window.setTimeout(() => {
+      try { localStorage.setItem("mpa:owner:chat-sessions:v1", JSON.stringify(sessions.slice(0, 80))); }
+      catch { setError("Browser storage is full; this chat may not persist after closing the tab."); }
+    }, 800);
+    return () => window.clearTimeout(timer);
+  }, [authState, sessionsLoaded, sessions]);
 
   useEffect(() => {
     if (authState !== "authenticated" || !sessionsLoaded) return;
@@ -1585,7 +1633,52 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
               <h1>{sessions.find((session) => session.id === selectedSessionId)?.title || "How can I help?"}</h1>
               <p className="muted">{selectedMode === "chat" ? "Interactive Supervisor · ask a question or tell me what to do; I can use tools and delegate subagents." : "Full pipeline · research, plan, delegate subagents, implement code, test and review the selected project."}</p>
             </div>
+            {elevenLabsActive && voiceProvider === "elevenlabs" ? (
+              <Suspense fallback={null}>
+                <ElevenLabsVoice
+                  csrf={csrf}
+                  apiUrl={apiUrl}
+                  onStatusChange={setVoiceStatus}
+                  onError={(message) => {
+                    setError(message);
+                    setElevenLabsActive(false);
+                    setVoiceStatus("off");
+                  }}
+                  onStop={() => setElevenLabsActive(false)}
+                  onTranscript={(role, text, correctionOf) => {
+                    setTranscript((current) => {
+                      const next = [...current];
+                      if (correctionOf) {
+                        let index = -1;
+                        for (let cursor = next.length - 1; cursor >= 0; cursor -= 1) {
+                          const entry = next[cursor];
+                          if (entry.role === "assistant" && entry.text === correctionOf) {
+                            index = cursor;
+                            break;
+                          }
+                        }
+                        if (index >= 0) {
+                          next[index] = { role: "assistant", text };
+                          return next.slice(-300);
+                        }
+                      }
+                      next.push({ role, text });
+                      return next.slice(-300);
+                    });
+                  }}
+                />
+              </Suspense>
+            ) : null}
             <div className="live-control">
+              <select
+                aria-label="Voice provider"
+                value={voiceProvider}
+                disabled={!["off", "failed", "closed"].includes(voiceStatus)}
+                onChange={(event) => setVoiceProvider(event.target.value as "openai" | "elevenlabs")}
+              >
+                <option value="openai">OpenAI Realtime</option>
+                <option value="elevenlabs" disabled={!systemStatus?.elevenlabs?.ready}>ElevenLabs Agent (standalone) {!systemStatus?.elevenlabs?.ready ? "(configure server)" : ""}</option>
+              </select>
               {voiceStatus === "off" || voiceStatus === "failed" || voiceStatus === "closed"
                 ? <button className="voice-button" onClick={startVoice}>Start live voice</button>
                 : <button className="voice-button stop" onClick={stopVoice}>End voice</button>}
@@ -2027,7 +2120,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
           <section className="panel side-card">
             <p className="eyebrow">LIVE SESSION</p>
             <h2>{voiceStatus}</h2>
-            <p className="muted">Voice uses WebRTC and a short-lived client secret. Permanent provider credentials remain on the server.</p>
+            <p className="muted">Voice uses WebRTC and short-lived credentials. ElevenLabs Agent runs separately from Hermes and may incur usage charges; permanent provider credentials remain on the server.</p>
             <audio ref={audioRef} autoPlay />
           </section>
           <section className="panel side-card">

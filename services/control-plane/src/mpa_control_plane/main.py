@@ -9,7 +9,7 @@ from typing import Annotated, Any
 import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect, select, text
@@ -18,7 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
-from .database import SessionLocal, engine, get_db_session
+from .database import SessionLocal, dispose_database, engine, get_db_session
 from .model_roles import ensure_model_roles, get_model_role
 from .agent_profiles import ensure_agent_profiles, get_mode_agent
 from .models import AgentModeSetting, AgentProfile, AgentSkill, ModelRoleSetting
@@ -31,8 +31,17 @@ from .hermes_proxy import HermesGatewayClient, HermesRunRequest
 from .sessions import router as sessions_router
 from .tasks import router as tasks_router
 from .plans import router as plans_router
+from .observability import configure_observability, shutdown_observability
 
 settings_at_start = get_settings()
+
+if (
+    settings_at_start.environment.lower() == "production"
+    and not settings_at_start.session_secret.get_secret_value().strip()
+):
+    raise RuntimeError(
+        "MPA_SESSION_SECRET must be set to a strong random value when MPA_ENVIRONMENT=production."
+    )
 
 def _ensure_model_role_columns(sync_connection) -> None:
     inspector = inspect(sync_connection)
@@ -56,7 +65,11 @@ async def lifespan(_app: FastAPI):
     async with SessionLocal() as session:
         await ensure_model_roles(session)
         await ensure_agent_profiles(session)
-    yield
+    try:
+        yield
+    finally:
+        await dispose_database()
+        shutdown_observability(tracing_provider)
 
 
 app = FastAPI(
@@ -65,6 +78,7 @@ app = FastAPI(
     description="Policy-enforcing API for Hermes, durable tasks, and live sessions.",
     lifespan=lifespan,
 )
+tracing_provider = configure_observability(app, "mpa-control-plane")
 app.add_middleware(
     SessionMiddleware,
     secret_key=(
@@ -160,6 +174,12 @@ async def system_status(
             "ready": model_ready,
         },
         "github": {"app_ready": github_ready},
+        "elevenlabs": {
+            "ready": bool(
+                settings.elevenlabs_api_key.get_secret_value().strip()
+                and settings.elevenlabs_agent_id.strip()
+            )
+        },
         "realtime": {
             "ready": bool(settings.openai_api_key.get_secret_value()),
             "model": settings.realtime_model,
@@ -472,6 +492,62 @@ async def create_realtime_client_secret(
         "expires_at": result.get("expires_at"),
         "session": result.get("session"),
     }
+
+
+@app.post("/v1/elevenlabs/conversation-token", tags=["voice"])
+async def create_elevenlabs_conversation_token(
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    response: Response,
+) -> dict[str, str]:
+    """Mint a private ElevenLabs WebRTC token; the permanent key stays server-side."""
+    settings = get_settings()
+    api_key = settings.elevenlabs_api_key.get_secret_value().strip()
+    agent_id = settings.elevenlabs_agent_id.strip()
+    if not api_key or not agent_id:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="ElevenLabs voice is not configured",
+        )
+
+    # Fixed official API origin: caller-controlled URLs, redirects, agent IDs,
+    # and API keys are deliberately unsupported.
+    try:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(15.0, connect=3.0),
+            follow_redirects=False,
+        ) as client:
+            upstream = await client.get(
+                "https://api.elevenlabs.io/v1/convai/conversation/token",
+                headers={"xi-api-key": api_key},
+                params={"agent_id": agent_id},
+            )
+            upstream.raise_for_status()
+            payload = upstream.json()
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ElevenLabs rejected the conversation-token request",
+        ) from exc
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ElevenLabs token service is unavailable",
+        ) from exc
+
+    token = payload.get("token") if isinstance(payload, dict) else None
+    conversation_id = payload.get("conversation_id") if isinstance(payload, dict) else None
+    if not isinstance(token, str) or not token:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="ElevenLabs returned an invalid conversation token",
+        )
+
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
+    result = {"token": token}
+    if isinstance(conversation_id, str) and conversation_id:
+        result["conversation_id"] = conversation_id
+    return result
 
 
 @app.post("/v1/hermes/runs", tags=["hermes"])

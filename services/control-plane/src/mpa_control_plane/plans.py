@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import require_authenticated_read, require_authenticated_write
@@ -193,7 +194,7 @@ async def execute_project_plan(
         "implementations where needed, follow project conventions, implement in small coherent steps, "
         "run focused tests and the full relevant test suite, review your own diff for correctness/security, "
         "and report evidence, changed files, test results, limitations, and remaining work. "
-        "Do not merge or deploy. Do not delete user data, run destructive database operations, rotate credentials, change billing, open firewall/network access, or change production infrastructure without asking the owner first and presenting options. If blocked, report the error and propose multiple actionable fixes instead of silently bypassing it.\\n\\n"
+        "Do not merge or deploy. Do not delete user data, run destructive database operations, rotate credentials, change billing, open firewall/network access, or change production infrastructure without asking the owner first and presenting options. If blocked, report the error and propose multiple actionable fixes instead of silently bypassing it.\n\n"
         f"PLAN: {plan.title}\nSUMMARY: {plan.summary}\nRESEARCH: {plan.research_summary}\n"
         "REFERENCES:\n" + json.dumps(plan.references or [], ensure_ascii=False) +
         "\nTASKS:\n" + json.dumps(items, ensure_ascii=False, indent=2)
@@ -215,7 +216,28 @@ async def execute_project_plan(
     plan.status = "executing"
     plan.execution_task_id = str(task_id)
     session.add(task)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # A concurrent execute call already created this plan's task.
+        await session.rollback()
+        row = await session.execute(
+            select(ProjectPlan, Project)
+            .join(Project, Project.id == ProjectPlan.project_id)
+            .where(ProjectPlan.id == plan_id)
+        )
+        found = row.one_or_none()
+        if found is None or not found[0].execution_task_id:
+            raise HTTPException(status_code=409, detail="Plan execution conflicted; retry the request.")
+        plan, project = found
+        task = await session.get(Task, UUID(plan.execution_task_id))
+        if task is None:
+            raise HTTPException(status_code=409, detail="Plan execution conflicted; retry the request.")
+        if task.status in {"dispatch_failed", "dispatching"}:
+            await _dispatch_task(task, project, session)
+            await session.refresh(plan)
+            await session.refresh(task)
+        return {"plan": _view(plan, project), "task_id": str(task.id), "task_status": task.status}
     await _dispatch_task(task, project, session)
     await session.refresh(plan)
     return {"plan": _view(plan, project), "task_id": str(task.id), "task_status": task.status}

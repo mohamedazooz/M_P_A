@@ -1,6 +1,7 @@
 from typing import Any
 
 import httpx
+from opentelemetry.propagate import inject
 
 from .config import get_settings
 
@@ -13,9 +14,11 @@ async def _post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
 
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
+            headers = {"Authorization": f"Bearer {token}"}
+            inject(headers)
             response = await client.post(
                 settings.task_dispatcher_url.rstrip("/") + path,
-                headers={"Authorization": f"Bearer {token}"},
+                headers=headers,
                 json=payload,
             )
             response.raise_for_status()

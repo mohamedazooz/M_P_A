@@ -16,7 +16,6 @@ from .agent_profiles import (
     get_mode_agent,
     list_agent_profiles,
 )
-from .model_roles import ROLE_LABELS
 from .models import AgentModeSetting, AgentProfile
 
 router = APIRouter()

@@ -22,6 +22,36 @@ from .github_app import (
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,79}$")
 _SHA = re.compile(r"^[0-9a-fA-F]{7,40}$")
 _MAX_PR_TOTAL_BYTES = 10 * 1024 * 1024
+_PR_DIFF_CONCURRENCY = 6
+
+# The repository test command executes code an agent may have modified. Keep
+# process settings (PATH, proxies, locale) but never expose the worker's
+# provider, GitHub, Kaggle, Hugging Face, or Telegram credentials to it.
+_SECRET_ENV_PREFIXES = ("MPA_", "GITHUB_APP_", "OPENHANDS_", "LANGSMITH_", "ELEVENLABS_", "LANGFUSE_", "N8N_", "TELEGRAM_")
+_SECRET_ENV_NAMES = frozenset(
+    {
+        "HF_TOKEN",
+        "KAGGLE_API_TOKEN",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "GEMINI_API_KEY",
+        "TELEGRAM_BOT_TOKEN",
+        "TELEGRAM_ALLOWED_USERS",
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+        "N8N_MCP_API_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+    }
+)
+
+
+def _sanitized_subprocess_env() -> dict[str, str]:
+    return {
+        key: value
+        for key, value in os.environ.items()
+        if key not in _SECRET_ENV_NAMES and not key.startswith(_SECRET_ENV_PREFIXES)
+    }
 
 
 class GitCommandError(RuntimeError):
@@ -30,6 +60,25 @@ class GitCommandError(RuntimeError):
 
 class TestCommandError(RuntimeError):
     pass
+
+def validate_test_gate(result: dict[str, Any], *, allow_unverified: bool = False) -> None:
+    status = result.get("status")
+    if status == "passed":
+        return
+    if status == "skipped" and allow_unverified:
+        return
+    if status == "skipped":
+        raise TestCommandError(
+            "Repository tests were skipped; refusing to publish a pull request. "
+            "Configure MPA_TEST_COMMAND for this worker, or explicitly set "
+            "MPA_ALLOW_UNVERIFIED_PULL_REQUESTS=true for a deliberately unverified workflow."
+        )
+    if status == "failed":
+        raise TestCommandError(
+            "Repository tests failed; refusing to publish a pull request. "
+            + str(result.get("output_tail") or "")[-2000:]
+        )
+    raise TestCommandError("Repository test result is unknown; refusing to publish a pull request.")
 
 
 async def _run_git_async(
@@ -100,6 +149,7 @@ async def _run_shell_command_async(
         cwd=str(cwd),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.STDOUT,
+        env=_sanitized_subprocess_env(),
     )
     try:
         stdout, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
@@ -181,7 +231,11 @@ async def _github_git_auth_env(repository_url: str) -> dict[str, str] | None:
     # GitHubAppClient loads GITHUB_APP_PRIVATE_KEY_PATH itself. Do not require
     # the PEM to be duplicated in an environment variable as well.
     _, repo = repository_parts(repository_url)
-    token = await GitHubAppClient().installation_token(repo)
+    github = GitHubAppClient()
+    try:
+        token = await github.installation_token(repo)
+    finally:
+        await github.aclose()
     credential = base64.b64encode(("x-access-token:" + token).encode()).decode()
     return {
         "GIT_CONFIG_COUNT": "1",
@@ -298,6 +352,25 @@ class OpenHandsClient:
             raise RuntimeError("OpenHands Agent Server API key is not configured.")
         self.base_url = settings.openhands_agent_server_url.rstrip("/")
         self.headers = {"X-Session-API-Key": key}
+        self._client: httpx.AsyncClient | None = None
+
+    def _http(self) -> httpx.AsyncClient:
+        # One pooled client per logical operation. Polling loops reuse this
+        # instead of opening a new TCP/TLS connection every few seconds.
+        if self._client is None or self._client.is_closed:
+            self._client = httpx.AsyncClient(follow_redirects=False)
+        return self._client
+
+    async def aclose(self) -> None:
+        if self._client is not None and not self._client.is_closed:
+            await self._client.aclose()
+        self._client = None
+
+    async def __aenter__(self) -> "OpenHandsClient":
+        return self
+
+    async def __aexit__(self, *_args: object) -> None:
+        await self.aclose()
 
     async def request(
         self,
@@ -307,20 +380,20 @@ class OpenHandsClient:
         timeout: float = 120.0,
         **kwargs: Any,
     ) -> Any:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            response = await client.request(
-                method,
-                self.base_url + path,
-                headers=self.headers,
-                **kwargs,
-            )
-            response.raise_for_status()
-            if not response.content:
-                return {}
-            result = response.json()
-            if not isinstance(result, (dict, list)):
-                raise RuntimeError("OpenHands returned an invalid JSON object.")
-            return result
+        response = await self._http().request(
+            method,
+            self.base_url + path,
+            headers=self.headers,
+            timeout=timeout,
+            **kwargs,
+        )
+        response.raise_for_status()
+        if not response.content:
+            return {}
+        result = response.json()
+        if not isinstance(result, (dict, list)):
+            raise RuntimeError("OpenHands returned an invalid JSON object.")
+        return result
 
     async def start_conversation(
         self,
@@ -451,24 +524,32 @@ async def publish_task_pull_request(
     payload: dict[str, Any], conversation_id: str, summary: str, base_commit: str
 ) -> dict[str, Any]:
     settings = get_settings()
+    key_configured = bool(
+        settings.github_app_private_key.get_secret_value().strip()
+        or (
+            settings.github_app_private_key_path is not None
+            and settings.github_app_private_key_path.is_file()
+        )
+    )
     if not (
         settings.github_app_id.strip()
         and settings.github_app_installation_id.strip()
-        and settings.github_app_private_key.get_secret_value()
+        and key_configured
     ):
         return {
             "status": "blocked",
             "reason": (
                 "GitHub App credentials are not configured. Add the App ID, "
-                "installation ID, and private key to the local .env."
+                "installation ID, and private key (inline or mounted file) to the server environment."
             ),
         }
 
+    client: OpenHandsClient | None = None
+    github: GitHubAppClient | None = None
     try:
         client = OpenHandsClient()
         raw_changes = await client.git_changes(conversation_id)
-        changes: list[GitHubChange] = []
-        total_content_bytes = 0
+        raw_entries: list[tuple[str, str]] = []
         for item in raw_changes:
             if not isinstance(item, dict):
                 continue
@@ -476,12 +557,31 @@ async def publish_task_pull_request(
             status_value = item.get("status") or ""
             status = str(getattr(status_value, "value", status_value)).upper()
             validate_change(GitHubChange(path=path, status=status, content=None))
-            content: str | None = None
-            if status != "DELETED":
-                diff = await client.git_file_diff(conversation_id, path)
-                content = diff.get("modified")
+            raw_entries.append((path, status))
+
+        pending = [path for path, status in raw_entries if status != "DELETED"]
+        diff_by_path: dict[str, str] = {}
+        if pending:
+            semaphore = asyncio.Semaphore(_PR_DIFF_CONCURRENCY)
+            active_client = client
+
+            async def fetch_content(path: str) -> tuple[str, str | None]:
+                async with semaphore:
+                    diff = await active_client.git_file_diff(conversation_id, path)
+                    return path, diff.get("modified")
+
+            for path, content in await asyncio.gather(
+                *(fetch_content(item) for item in pending)
+            ):
                 if content is None:
                     raise RuntimeError("OpenHands did not return file content for " + path)
+                diff_by_path[path] = content
+
+        changes: list[GitHubChange] = []
+        total_content_bytes = 0
+        for path, status in raw_entries:
+            content = diff_by_path.get(path)
+            if content is not None:
                 total_content_bytes += len(content.encode("utf-8"))
                 if total_content_bytes > _MAX_PR_TOTAL_BYTES:
                     raise ValueError("Task diff exceeds the 10 MiB GitHub PR safety limit.")
@@ -491,9 +591,10 @@ async def publish_task_pull_request(
             return {"status": "no_changes", "reason": "The coding agent produced no Git changes."}
 
         title = "M_P_A: " + str(payload["project_slug"]) + " task " + str(payload["task_id"])[:8]
+        github = GitHubAppClient()
         for attempt in range(3):
             try:
-                result = await GitHubAppClient().create_pull_request(
+                result = await github.create_pull_request(
                     repository_url=str(payload["repository_url"]),
                     base_branch=str(payload.get("default_branch") or "main"),
                     base_commit=base_commit,
@@ -526,6 +627,11 @@ async def publish_task_pull_request(
     except Exception as exc:
         # A GitHub publishing failure must not erase a successful coding artifact.
         return {"status": "failed", "reason": str(exc)[:1200]}
+    finally:
+        if client is not None:
+            await client.aclose()
+        if github is not None:
+            await github.aclose()
 
 
 async def _report_event(task_id: str, event_type: str, payload: dict[str, Any]) -> None:

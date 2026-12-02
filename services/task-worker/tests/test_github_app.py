@@ -202,6 +202,9 @@ def test_github_git_auth_accepts_mounted_private_key_file(
             assert repository == "project"
             return "short-lived-test-token"
 
+        async def aclose(self) -> None:
+            return None
+
     monkeypatch.setattr(activities, "GitHubAppClient", FileBackedGitHubAppClient)
 
     result = asyncio.run(

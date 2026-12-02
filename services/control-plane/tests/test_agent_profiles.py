@@ -8,7 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from mpa_control_plane import auth, main
 from mpa_control_plane.database import get_db_session
-from mpa_control_plane.models import Base, ModelRoleSetting
+from mpa_control_plane.models import Base
 
 
 @pytest.mark.asyncio

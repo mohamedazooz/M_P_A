@@ -36,6 +36,36 @@ class FakeAsyncClient:
         return FakeResponse()
 
 
+
+class FakeElevenLabsResponse:
+    def raise_for_status(self) -> None:
+        return None
+
+    def json(self) -> dict:
+        return {
+            "token": "short-lived-elevenlabs-conversation-token",
+            "conversation_id": "conversation-test-id",
+        }
+
+
+class FakeElevenLabsClient:
+    last_request: dict | None = None
+
+    def __init__(self, *, timeout, follow_redirects: bool) -> None:
+        assert timeout.connect == 3.0
+        assert follow_redirects is False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_args):
+        return None
+
+    async def get(self, url: str, *, headers: dict, params: dict) -> FakeElevenLabsResponse:
+        type(self).last_request = {"url": url, "headers": headers, "params": params}
+        return FakeElevenLabsResponse()
+
+
 def test_health_is_public() -> None:
     response = client.get("/healthz")
     assert response.status_code == 200
@@ -91,3 +121,54 @@ def test_realtime_endpoint_returns_only_ephemeral_secret(monkeypatch) -> None:
 def test_system_status_requires_authentication() -> None:
     response = client.get("/v1/system/status")
     assert response.status_code == 401
+
+
+def test_elevenlabs_token_route_requires_auth(monkeypatch) -> None:
+    settings = SimpleNamespace(api_token=SecretStr("elevenlabs-test-token"))
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    response = client.post("/v1/elevenlabs/conversation-token")
+    assert response.status_code == 401
+
+
+def test_elevenlabs_token_route_returns_only_ephemeral_token(monkeypatch) -> None:
+    settings = SimpleNamespace(
+        api_token=SecretStr("elevenlabs-test-token"),
+        elevenlabs_api_key=SecretStr("server-only-elevenlabs-key"),
+        elevenlabs_agent_id="private-agent-id",
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    monkeypatch.setattr(main.httpx, "AsyncClient", FakeElevenLabsClient)
+
+    response = client.post(
+        "/v1/elevenlabs/conversation-token",
+        headers={"Authorization": "Bearer elevenlabs-test-token"},
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "token": "short-lived-elevenlabs-conversation-token",
+        "conversation_id": "conversation-test-id",
+    }
+    assert response.headers["cache-control"] == "no-store, private"
+    assert "server-only-elevenlabs-key" not in response.text
+    assert FakeElevenLabsClient.last_request == {
+        "url": "https://api.elevenlabs.io/v1/convai/conversation/token",
+        "headers": {"xi-api-key": "server-only-elevenlabs-key"},
+        "params": {"agent_id": "private-agent-id"},
+    }
+
+
+def test_elevenlabs_token_route_requires_server_configuration(monkeypatch) -> None:
+    settings = SimpleNamespace(
+        api_token=SecretStr("elevenlabs-test-token"),
+        elevenlabs_api_key=SecretStr(""),
+        elevenlabs_agent_id="",
+    )
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+    response = client.post(
+        "/v1/elevenlabs/conversation-token",
+        headers={"Authorization": "Bearer elevenlabs-test-token"},
+    )
+    assert response.status_code == 503
