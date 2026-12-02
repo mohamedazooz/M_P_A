@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     api_token: SecretStr = SecretStr("")
     hermes_mcp_token: SecretStr = SecretStr("")
     control_plane_url: str = "http://control-plane:8080"
+    task_worker_url: str = "http://task-worker:8091"
 
 
 @lru_cache

@@ -1,0 +1,76 @@
+- main [ref=e3]:
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - generic [ref=e6]: M
+      - generic [ref=e7]:
+        - strong [ref=e8]: M_P_A
+        - generic [ref=e9]: Personal Agent
+    - generic [ref=e10]:
+      - generic [ref=e12]: Agent ready
+      - combobox "Active project" [ref=e13]:
+        - option "General chat" [selected]
+        - option "Intiligence MCP"
+        - option "M_P_A"
+        - option "Solana HFT"
+      - button "+ New chat" [active] [ref=e14] [cursor=pointer]
+      - button "Sign out" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - complementary [ref=e17]:
+      - generic [ref=e18]:
+        - generic [ref=e19]: PROJECTS
+        - generic [ref=e20]: "3"
+      - button "◎ General" [ref=e21] [cursor=pointer]:
+        - generic [ref=e22]: ◎
+        - generic [ref=e23]: General
+      - button "I Intiligence MCP" [ref=e62] [cursor=pointer]:
+        - generic [ref=e63]: I
+        - generic [ref=e64]: Intiligence MCP
+      - button "M M_P_A" [ref=e65] [cursor=pointer]:
+        - generic [ref=e66]: M
+        - generic [ref=e67]: M_P_A
+      - button "S Solana HFT" [ref=e68] [cursor=pointer]:
+        - generic [ref=e69]: S
+        - generic [ref=e70]: Solana HFT
+      - generic [ref=e24]:
+        - generic [ref=e25]: RECENT CHATS
+        - button "Create new chat" [ref=e26] [cursor=pointer]: +
+      - generic [ref=e27]:
+        - button "◌ New chat General · 01/12/2026" [ref=e77] [cursor=pointer]:
+          - generic [ref=e78]: ◌
+          - generic [ref=e79]:
+            - strong [ref=e80]: New chat
+            - generic [ref=e81]: General · 01/12/2026
+        - button "◌ Welcome chat General · 01/12/2026" [ref=e71] [cursor=pointer]:
+          - generic [ref=e72]: ◌
+          - generic [ref=e73]:
+            - strong [ref=e74]: Welcome chat
+            - generic [ref=e75]: General · 01/12/2026
+      - generic [ref=e29]:
+        - generic [ref=e30]: WORKSPACE
+        - generic [ref=e31]:
+          - button "Chat" [ref=e32] [cursor=pointer]
+          - button "Coding tasks" [ref=e33] [cursor=pointer]
+          - button "Activity" [ref=e34] [cursor=pointer]
+          - button "Plans & To-do" [ref=e35] [cursor=pointer]
+          - button "Review & fix" [ref=e36] [cursor=pointer]
+          - button "Decisions" [ref=e37] [cursor=pointer]
+          - button "System map" [ref=e38] [cursor=pointer]
+    - generic [ref=e39]:
+      - generic [ref=e40]:
+        - generic [ref=e41]:
+          - paragraph [ref=e42]: M_P_A PERSONAL AGENT
+          - heading "New chat" [level=1] [ref=e82]
+          - paragraph [ref=e44]: Ask naturally. I can research, plan, use project tools, and carry out approved work.
+        - generic [ref=e45]:
+          - button "Start live voice" [ref=e46] [cursor=pointer]
+          - generic [ref=e47]: Microphone access required
+      - generic [ref=e48]:
+        - generic [ref=e49]:
+          - strong [ref=e52]: Conversation
+          - generic [ref=e53]: Ready · text and voice
+        - generic [ref=e55]: Start a live voice session or send a message. The assistant can delegate work to Hermes without exposing service keys to the browser.
+        - generic [ref=e57]:
+          - textbox "Message M_P_A… (Enter to send, Shift+Enter for a new line)" [ref=e58]
+          - generic [ref=e59]:
+            - generic [ref=e60]: General assistant
+            - button "Send ↑" [disabled] [ref=e61]

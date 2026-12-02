@@ -5,6 +5,11 @@
 # Safe for the shared school host: binds only 127.0.0.1 ports, never edits the
 # existing school nginx server block, and gates every nginx change with nginx -t.
 set -euo pipefail
+# DISABLED for the existing shared host/domain. This legacy script creates a new
+# mpa.* subdomain, adds firewall rules, changes nginx, and requests a certificate.
+# Use the reviewed existing-domain /agents/ runbook instead.
+echo "[mpa-deploy] DISABLED: this script is for a new subdomain and must not run on the existing host." >&2
+exit 2
 
 MPA_DOMAIN="${MPA_DOMAIN:-mpa.manhattanschool.net}"
 REPO_DIR="${REPO_DIR:-/opt/mpa/M_P_A}"
@@ -60,8 +65,8 @@ if [[ ! -f .env ]]; then
   read -r -p "OPENROUTER_API_KEY (required, drives the LLM): " OR_KEY
   [[ -n "${OR_KEY}" ]] || fail "OPENROUTER_API_KEY is required"
   read -r -p "TELEGRAM_BOT_TOKEN (main agent bot; Enter to skip telegram): " TG_MAIN
-  read -r -p "TELEGRAM_DASHBOARD_BOT_TOKEN (dashboard bot; Enter to skip): " TG_DASH
   read -r -p "TELEGRAM_ALLOWED_USERS (your numeric id; Enter to skip): " TG_USERS
+  read -r -p "TELEGRAM_HOME_CHANNEL (DM/group ID; blank uses your single user ID): " TG_HOME
   read -r -s -p "Owner password for the web UI (min 8 chars): " OWNER_PW; echo
   [[ ${#OWNER_PW} -ge 8 ]] || fail "owner password too short"
 
@@ -79,7 +84,7 @@ PYEOF
     -e "s|^MPA_HERMES_MCP_TOKEN=.*|MPA_HERMES_MCP_TOKEN=$(gen_secret)|" \
     -e "s|^MPA_SESSION_SECRET=.*|MPA_SESSION_SECRET=$(gen_secret)|" \
     -e "s|^MPA_OWNER_PASSWORD_HASH=.*|MPA_OWNER_PASSWORD_HASH=${OWNER_HASH}|" \
-    -e "s|^MPA_DATABASE_URL=.*|MPA_DATABASE_URL=postgresql+asyncpg://mpa:${PG_PW}@localhost:5432/mpa|" \
+    -e "s|^MPA_DATABASE_URL=.*|MPA_DATABASE_URL=postgresql+asyncpg://mpa:${PG_PW}@localhost:15432/mpa|" \
     -e "s|^MPA_DATABASE_URL_DOCKER=.*|MPA_DATABASE_URL_DOCKER=postgresql+asyncpg://mpa:${PG_PW}@postgres:5432/mpa|" \
     -e "s|^MPA_DBOS_SYSTEM_DATABASE_URL=.*|MPA_DBOS_SYSTEM_DATABASE_URL=postgresql://mpa:${PG_PW}@postgres:5432/mpa|" \
     -e "s|^OPENROUTER_API_KEY=.*|OPENROUTER_API_KEY=${OR_KEY}|" \
@@ -87,9 +92,8 @@ PYEOF
     -e "s|^OPENHANDS_SECRET_KEY=.*|OPENHANDS_SECRET_KEY=$(gen_secret)|" \
     -e "s|^HERMES_API_SERVER_KEY=.*|HERMES_API_SERVER_KEY=$(gen_secret)|" \
     -e "s|^TELEGRAM_BOT_TOKEN=.*|TELEGRAM_BOT_TOKEN=${TG_MAIN}|" \
-    -e "s|^TELEGRAM_DASHBOARD_BOT_TOKEN=.*|TELEGRAM_DASHBOARD_BOT_TOKEN=${TG_DASH}|" \
     -e "s|^TELEGRAM_ALLOWED_USERS=.*|TELEGRAM_ALLOWED_USERS=${TG_USERS}|" \
-    -e "s|^MPA_TELEGRAM_WEBHOOK_SECRET=.*|MPA_TELEGRAM_WEBHOOK_SECRET=$(openssl rand -hex 32)|" \
+    -e "s|^TELEGRAM_HOME_CHANNEL=.*|TELEGRAM_HOME_CHANNEL=${TG_HOME}|" \
     -e "s|^LANGFUSE_NEXTAUTH_SECRET=.*|LANGFUSE_NEXTAUTH_SECRET=$(gen_secret)|" \
     -e "s|^LANGFUSE_SALT_ENCRYPTION_KEY=.*|LANGFUSE_SALT_ENCRYPTION_KEY=$(openssl rand -hex 32)|" \
     -e "s|<MPA_POSTGRES_PASSWORD>|${PG_PW}|g" \
@@ -132,14 +136,14 @@ fi
 log "Step 7/7 — verification"
 sleep 8
 docker compose -f compose.yaml ps
-if curl -fsS http://127.0.0.1:8080/healthz >/dev/null 2>&1; then
+if curl -fsS http://127.0.0.1:18080/healthz >/dev/null 2>&1; then
   log "control plane: OK"
 else
   warn "control plane not responding yet — check: docker logs mpa-control-plane --tail 50"
 fi
 if curl -fsSk "https://${MPA_DOMAIN}" -o /dev/null 2>&1; then
   log "web UI + TLS: OK"
-elif curl -fsS http://127.0.0.1:8081 -o /dev/null 2>&1; then
+elif curl -fsS http://127.0.0.1:18081 -o /dev/null 2>&1; then
   log "web UI (loopback): OK — TLS needs certbot to succeed after DNS"
 fi
 
@@ -147,9 +151,7 @@ echo ""
 echo "============================================================="
 echo " M_P_A deployment finished"
 echo " Web UI:   https://${MPA_DOMAIN}"
-echo " Webhook:  ${MPA_TELEGRAM_WEBHOOK_BASE_URL:-https://www.manhattanschool.net/agent_api}/telegram/webhook"
 echo " Owner login password: the one you typed in step 4"
 echo " Logs:     docker compose -f compose.yaml logs -f <service>"
-echo " Telegram: message your main bot; the dashboard bot shows the"
-echo "           pinned live board with cancel buttons"
+echo " Telegram: one bot handles chat and receives outbound task notifications"
 echo "============================================================="

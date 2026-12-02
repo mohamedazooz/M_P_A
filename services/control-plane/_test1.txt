@@ -1,0 +1,94 @@
+C:\Users\azoozz\AppData\Roaming\Python\Python315\site-packages\pytest_asyncio\plugin.py:306: PytestDeprecationWarning: The configuration option "asyncio_default_fixture_loop_scope" is unset.
+The event loop scope for asynchronous fixtures will default to the fixture scope. Future versions of pytest-asyncio will default the loop scope for asynchronous fixtures to "function" scope. Set the default fixture loop scope explicitly in order to avoid unexpected behavior in the future. Valid fixture loop scopes are: "function", "class", "module", "package", "session". Set it to "fixture-scope" to keep the current behavior.
+
+  warnings.warn(PytestDeprecationWarning(_DEFAULT_FIXTURE_LOOP_SCOPE_UNSET))
+
+=================================== ERRORS ====================================
+_____________________ ERROR collecting tests/test_api.py ______________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_api.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_api.py:6: in <module>
+    from mpa_control_plane import auth, main
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+_________________ ERROR collecting tests/test_auth_session.py _________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_auth_session.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_auth_session.py:5: in <module>
+    from mpa_control_plane import main
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+____________________ ERROR collecting tests/test_config.py ____________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_config.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_config.py:1: in <module>
+    from mpa_control_plane.config import get_settings
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+_________________ ERROR collecting tests/test_hermes_proxy.py _________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_hermes_proxy.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_hermes_proxy.py:7: in <module>
+    from mpa_control_plane import hermes_proxy
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+____________________ ERROR collecting tests/test_plans.py _____________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_plans.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+..\..\..\AppData\Roaming\Python\Python315\site-packages\sqlalchemy\util\concurrency.py:74: in _initialize
+    from greenlet import getcurrent
+E   ModuleNotFoundError: No module named 'greenlet'
+
+The above exception was the direct cause of the following exception:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_plans.py:6: in <module>
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+..\..\..\AppData\Roaming\Python\Python315\site-packages\sqlalchemy\ext\asyncio\__init__.py:28: in <module>
+    concurrency._concurrency_shim._initialize()
+..\..\..\AppData\Roaming\Python\Python315\site-packages\sqlalchemy\util\concurrency.py:83: in _initialize
+    raise ImportError(_ERROR_MESSAGE) from e
+E   ImportError: The SQLAlchemy asyncio module requires that the Python 'greenlet' library is installed.  In order to ensure this dependency is available, use the 'sqlalchemy[asyncio]' install target:  'pip install sqlalchemy[asyncio]'
+___________________ ERROR collecting tests/test_sessions.py ___________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_sessions.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_sessions.py:9: in <module>
+    from mpa_control_plane import auth
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+____________________ ERROR collecting tests/test_tasks.py _____________________
+ImportError while importing test module 'C:\Users\azoozz\Projects\M_P_A_Ecosystem\platform\services\control-plane\tests\test_tasks.py'.
+Hint: make sure your test modules/packages have valid Python names.
+Traceback:
+C:\Python315\Lib\importlib\__init__.py:88: in import_module
+    return _bootstrap._gcd_import(name[level:], package, level)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+services\control-plane\tests\test_tasks.py:10: in <module>
+    from mpa_control_plane import auth, tasks
+E   ModuleNotFoundError: No module named 'mpa_control_plane'
+=========================== short test summary info ===========================
+ERROR services\control-plane\tests\test_api.py
+ERROR services\control-plane\tests\test_auth_session.py
+ERROR services\control-plane\tests\test_config.py
+ERROR services\control-plane\tests\test_hermes_proxy.py
+ERROR services\control-plane\tests\test_plans.py
+ERROR services\control-plane\tests\test_sessions.py
+ERROR services\control-plane\tests\test_tasks.py
+!!!!!!!!!!!!!!!!!!! Interrupted: 7 errors during collection !!!!!!!!!!!!!!!!!!!

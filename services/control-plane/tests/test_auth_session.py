@@ -16,7 +16,7 @@ def test_owner_login_csrf_and_logout(monkeypatch) -> None:
         },
     )()
     monkeypatch.setattr(main, "get_settings", lambda: settings)
-    client = TestClient(main.app)
+    client = TestClient(main.app, base_url="https://testserver")
 
     denied = client.post("/v1/auth/login", json={"password": "wrong"})
     assert denied.status_code == 401

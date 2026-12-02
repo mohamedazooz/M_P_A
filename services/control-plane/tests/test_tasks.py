@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import json
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -13,7 +14,7 @@ from mpa_control_plane.models import Base
 
 
 @pytest.mark.asyncio
-async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
+async def test_project_task_idempotency_and_worker_event(monkeypatch, tmp_path) -> None:
     engine = create_async_engine(
         "sqlite+aiosqlite:///:memory:",
         connect_args={"check_same_thread": False},
@@ -32,6 +33,16 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
         auth,
         "get_settings",
         lambda: SimpleNamespace(api_token=SecretStr("test-service-token")),
+    )
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            artifacts_root=tmp_path,
+            openrouter_api_key=SecretStr("synthetic-openrouter-key"),
+            gemini_api_key=SecretStr("synthetic-gemini-key"),
+            hf_token=SecretStr("synthetic-hf-token"),
+        ),
     )
     workflow_calls: list[tuple[dict, str]] = []
 
@@ -100,6 +111,16 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
             assert isolated_memory.status_code == 200
             assert isolated_memory.json() == []
 
+            configured_role = await client.put(
+                "/v1/models/roles/coding",
+                headers=headers,
+                json={
+                    "provider": "openrouter",
+                    "model": "example/coding-model",
+                    "reasoning_effort": "medium",
+                },
+            )
+            assert configured_role.status_code == 200
             task_headers = {**headers, "Idempotency-Key": "task-request-0001"}
             task_body = {
                 "project_slug": "sample-project",
@@ -140,6 +161,32 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch) -> None:
             assert current.status_code == 200
             assert current.json()["status"] == "completed"
             assert current.json()["result"]["summary"] == "Tests passed"
+
+            monkeypatch.setattr(
+                tasks,
+                "get_settings",
+                lambda: SimpleNamespace(artifacts_root=tmp_path),
+            )
+            artifact_dir = tmp_path / "sample-project"
+            artifact_dir.mkdir()
+            artifact_payload = {
+                "task_id": first["id"],
+                "project_slug": "sample-project",
+                "final_response": "Implemented and tested.",
+                "git_diff": {"diff": "diff --git a/README.md b/README.md"},
+                "git_changes": [{"path": "README.md", "status": "MODIFIED"}],
+            }
+            (artifact_dir / (first["id"] + ".json")).write_text(
+                json.dumps(artifact_payload),
+                encoding="utf-8",
+            )
+            artifact_response = await client.get(
+                "/v1/tasks/" + first["id"] + "/artifact",
+                headers=headers,
+            )
+            assert artifact_response.status_code == 200
+            assert artifact_response.json()["final_response"] == "Implemented and tested."
+            assert artifact_response.json()["git_changes"][0]["path"] == "README.md"
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         await engine.dispose()

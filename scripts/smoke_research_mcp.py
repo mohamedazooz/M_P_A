@@ -1,12 +1,17 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import os
 import sys
 from typing import Any
 from urllib.parse import urldefrag, urlsplit
 
+from dotenv import load_dotenv
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
+
+# Load .env so FIRECRAWL_API_KEY is available to this standalone script
+load_dotenv()
 
 
 async def main() -> int:
@@ -36,8 +41,12 @@ async def main() -> int:
                 raise RuntimeError("Exa search returned an error")
             results["exa_result_blocks"] = len(search.content)
             print("EXA: connected; tools verified; search call passed")
-
-    async with streamablehttp_client("https://mcp.firecrawl.dev/v2/mcp", timeout=60, sse_read_timeout=60) as (read, write, _):
+    api_key = os.getenv("FIRECRAWL_API_KEY")
+    if not api_key:
+        print("SKIP: FIRECRAWL_API_KEY not set, cannot run Firecrawl smoke test")
+        return 0
+    url = f"https://mcp.firecrawl.dev/{api_key}/v2/mcp"
+    async with streamablehttp_client(url, timeout=60, sse_read_timeout=60) as (read, write, _):
         async with ClientSession(read, write) as session:
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}

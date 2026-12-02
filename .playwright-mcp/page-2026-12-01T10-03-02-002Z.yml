@@ -1,0 +1,111 @@
+- main [ref=f2e3]:
+  - generic [ref=f2e4]:
+    - generic [ref=f2e5]:
+      - generic [ref=f2e6]: M
+      - generic [ref=f2e7]:
+        - strong [ref=f2e8]: M_P_A
+        - generic [ref=f2e9]: Personal Agent
+    - generic [ref=f2e10]:
+      - generic [ref=f2e12]: Agent ready
+      - combobox "Active project" [ref=f2e13]:
+        - option "General chat"
+        - option "Intiligence MCP"
+        - option "M_P_A" [selected]
+        - option "Solana HFT"
+      - button "+ New chat" [ref=f2e14] [cursor=pointer]
+      - button "Sign out" [ref=f2e15] [cursor=pointer]
+  - generic [ref=f2e16]:
+    - complementary [ref=f2e17]:
+      - generic [ref=f2e18]:
+        - generic [ref=f2e19]: PROJECTS
+        - generic [ref=f2e20]: "3"
+      - button "◎ General" [ref=f2e21] [cursor=pointer]:
+        - generic [ref=f2e22]: ◎
+        - generic [ref=f2e23]: General
+      - button "I Intiligence MCP" [ref=f2e62] [cursor=pointer]:
+        - generic [ref=f2e63]: I
+        - generic [ref=f2e64]: Intiligence MCP
+      - button "M M_P_A" [ref=f2e65] [cursor=pointer]:
+        - generic [ref=f2e66]: M
+        - generic [ref=f2e67]: M_P_A
+      - button "S Solana HFT" [ref=f2e68] [cursor=pointer]:
+        - generic [ref=f2e69]: S
+        - generic [ref=f2e70]: Solana HFT
+      - generic [ref=f2e24]:
+        - generic [ref=f2e25]: RECENT CHATS
+        - button "Create new chat" [ref=f2e26] [cursor=pointer]: +
+      - button "◌ Use list_projects to resolve the exact slug for the se mpa · 01/12/2026" [ref=f2e192] [cursor=pointer]:
+        - generic [ref=f2e193]: ◌
+        - generic [ref=f2e194]:
+          - strong [ref=f2e195]: Use list_projects to resolve the exact slug for the se
+          - generic [ref=f2e196]: mpa · 01/12/2026
+      - generic [ref=f2e29]:
+        - generic [ref=f2e30]: WORKSPACE
+        - generic [ref=f2e31]:
+          - button "Chat" [ref=f2e32] [cursor=pointer]
+          - button "Coding tasks" [active] [ref=f2e33] [cursor=pointer]
+          - button "Activity" [ref=f2e34] [cursor=pointer]
+          - button "Plans & To-do" [ref=f2e35] [cursor=pointer]
+          - button "Review & fix" [ref=f2e36] [cursor=pointer]
+          - button "Decisions" [ref=f2e37] [cursor=pointer]
+          - button "System map" [ref=f2e38] [cursor=pointer]
+    - generic [ref=f2e39]:
+      - generic [ref=f2e40]:
+        - generic [ref=f2e41]:
+          - paragraph [ref=f2e42]: M_P_A PERSONAL AGENT
+          - heading "Use list_projects to resolve the exact slug for the se" [level=1] [ref=f2e197]
+          - paragraph [ref=f2e44]: Ask naturally. I can research, plan, use project tools, and carry out approved work.
+        - generic [ref=f2e45]:
+          - button "Start live voice" [ref=f2e46] [cursor=pointer]
+          - generic [ref=f2e47]: Microphone access required
+      - generic [ref=f2e134]:
+        - generic [ref=f2e136]:
+          - strong [ref=f2e137]: Durable coding task
+          - generic [ref=f2e138]: DBOS + OpenHands
+        - generic [ref=f2e139]:
+          - generic [ref=f2e140]:
+            - strong [ref=f2e141]: Recent coding tasks
+            - generic [ref=f2e142]: 0 saved
+          - paragraph [ref=f2e143]: No coding tasks yet.
+        - generic [ref=f2e144]:
+          - generic [ref=f2e145]: idle
+          - generic [ref=f2e146]: 0 events received
+        - paragraph [ref=f2e148]: No durable coding task yet. Ask the live assistant to modify a registered project.
+      - generic [ref=f2e149]:
+        - generic [ref=f2e150]:
+          - generic [ref=f2e151]:
+            - strong [ref=f2e152]: Task board
+            - generic [ref=f2e153]: Recent durable tasks
+          - button "Refresh" [ref=f2e154] [cursor=pointer]
+        - button "running mpa 044a9620 01/12/2026, 12:02:14" [ref=f2e235] [cursor=pointer]:
+          - generic [ref=f2e236]: running
+          - generic [ref=f2e237]: mpa
+          - code [ref=f2e238]: 044a9620
+          - time [ref=f2e239]: 01/12/2026, 12:02:14
+      - generic [ref=f2e157]:
+        - generic [ref=f2e159]:
+          - strong [ref=f2e160]: Code changes & result
+          - generic [ref=f2e161]: Select a task
+        - paragraph [ref=f2e162]: Select a completed task to load its saved artifact and Git diff.
+    - complementary [ref=f2e163]:
+      - generic [ref=f2e164]:
+        - paragraph [ref=f2e165]: CONNECTED RUNTIME
+        - heading "Hermes Agent" [level=2] [ref=f2e166]
+        - paragraph [ref=f2e167]: Primary assistant for reasoning, memory, skills, and messaging channels.
+        - generic [ref=f2e168]:
+          - generic [ref=f2e169]: Telegram · token needed
+          - generic [ref=f2e170]: MCP tools
+          - generic [ref=f2e171]: Persistent memory
+          - generic [ref=f2e172]: API run streaming
+      - generic [ref=f2e173]:
+        - paragraph [ref=f2e174]: LIVE SESSION
+        - heading "off" [level=2] [ref=f2e175]
+        - paragraph [ref=f2e176]: Voice uses WebRTC and a short-lived client secret. Permanent provider credentials remain on the server.
+      - generic [ref=f2e177]:
+        - paragraph [ref=f2e178]: EXECUTION POLICY
+        - heading "Approval first" [level=2] [ref=f2e179]
+        - list [ref=f2e180]:
+          - listitem [ref=f2e181]: Project-scoped context
+          - listitem [ref=f2e182]: Isolated coding workspaces
+          - listitem [ref=f2e183]: Visible task progress
+          - listitem [ref=f2e184]: Explicit approval for external writes

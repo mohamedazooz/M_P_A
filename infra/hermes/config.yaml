@@ -1,12 +1,29 @@
 # Free-only OpenRouter inference. Never fall back to a paid provider.
 model:
   provider: openrouter
-  default: particle-ai/particle-1:free
+  default: openrouter/free
 
 fallback_providers: []
 
+# Hugging Face Inference Providers via the OpenAI-compatible chat-completions API.
+# The token is injected through the container environment, never stored in YAML.
+providers:
+  huggingface:
+    name: Hugging Face Inference Providers
+    base_url: "https://router.huggingface.co/v1"
+    key_env: HF_TOKEN
+    api_mode: chat_completions
+
+delegation:
+  max_concurrent_children: 4
+  max_spawn_depth: 2
+  orchestrator_enabled: true
+# Never let auxiliary calls silently switch to a paid OpenRouter SKU.
+auxiliary:
+  free_only: true
+
 provider_routing:
-  sort: throughput
+  sort: latency
   require_parameters: true
   data_collection: deny
 
@@ -18,9 +35,9 @@ mcp_servers:
   mpa_control_plane:
     url: "http://mcp-bridge:8092/mcp"
     headers:
-      Authorization: "${MPA_HERMES_MCP_TOKEN}"
+      Authorization: "Bearer ${MPA_HERMES_MCP_TOKEN}"
     connect_timeout: 15
-    timeout: 60
+    timeout: 21600
     supports_parallel_tool_calls: false
 
   exa_search:
@@ -47,14 +64,40 @@ mcp_servers:
         - firecrawl_parse
 
   intiligence_evidence:
-    enabled: false
+    enabled: true
     url: "http://intiligence-mcp:8000/mcp"
     connect_timeout: 20
     timeout: 120
     trust: untrusted
+
+  n8n_automation:
+    enabled: true
+    url: "${N8N_MCP_SERVER_URL}"
+    headers:
+      Authorization: "Bearer ${N8N_MCP_API_KEY}"
+    connect_timeout: 20
+    timeout: 1800
+    trust: untrusted
+    supports_parallel_tool_calls: false
 
   playwright_browser:
     url: "http://playwright-mcp:8931/mcp"
     connect_timeout: 20
     timeout: 120
     trust: untrusted
+
+# Telegram is activated only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS
+# are supplied in the platform environment. Never enable allow-all access.
+display:
+  platforms:
+    telegram:
+      tool_progress: verbose
+      streaming: true
+      notifications: important
+
+streaming:
+  enabled: true
+
+plugins:
+  enabled:
+    - langfuse

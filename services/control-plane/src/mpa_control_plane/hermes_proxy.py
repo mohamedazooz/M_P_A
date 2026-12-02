@@ -1,5 +1,5 @@
-from typing import Any
 import re
+from typing import Any, Literal
 
 import httpx
 from fastapi import HTTPException, status
@@ -13,6 +13,7 @@ _RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 class HermesRunRequest(BaseModel):
     input: str = Field(min_length=1, max_length=20_000)
+    mode: Literal["chat", "plan_execute"] = "chat"
     project_slug: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,79}$")
     session_id: str | None = Field(default=None, min_length=1, max_length=128)
     instructions: str | None = Field(default=None, max_length=8_000)
@@ -41,6 +42,7 @@ class HermesGatewayClient:
         payload: HermesRunRequest,
         *,
         idempotency_key: str,
+        model_profile: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         if (
             not idempotency_key
@@ -49,12 +51,15 @@ class HermesGatewayClient:
         ):
             raise HTTPException(status_code=400, detail="Invalid Idempotency-Key")
 
-        body = payload.model_dump(exclude_none=True, exclude={"project_slug"})
+        body = payload.model_dump(exclude_none=True, exclude={"project_slug", "mode"})
+        if model_profile:
+            body["provider"] = model_profile["provider"]
+            body["model"] = model_profile["model"]
+            body["model_options"] = {"reasoning_effort": model_profile["reasoning_effort"]}
         headers = self._headers(idempotency_key)
-        if payload.project_slug:
-            headers["X-Hermes-Session-Key"] = f"mpa:owner:web:project:{payload.project_slug}"
-        else:
-            headers["X-Hermes-Session-Key"] = "mpa:owner:web:global"
+        scope = f"project:{payload.project_slug}" if payload.project_slug else "global"
+        session_suffix = f":session:{payload.session_id}" if payload.session_id else ""
+        headers["X-Hermes-Session-Key"] = f"mpa:owner:web:{scope}{session_suffix}"
 
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:

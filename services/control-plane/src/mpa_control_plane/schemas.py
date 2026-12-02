@@ -155,3 +155,39 @@ class ProjectMemoryView(BaseModel):
     confidence: float
     created_at: datetime
     updated_at: datetime
+
+
+class PlanItemInput(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=4000)
+    priority: Literal["critical", "high", "medium", "low"] = "medium"
+    acceptance_criteria: list[str] = Field(default_factory=list, max_length=20)
+    execution_prompt: str = Field(default="", max_length=8000)
+
+    @field_validator("title")
+    @classmethod
+    def clean_plan_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Task title cannot be blank.")
+        return value
+
+
+class ProjectPlanCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    summary: str = Field(default="", max_length=10000)
+    research_summary: str = Field(default="", max_length=20000)
+    references: list[dict[str, Any]] = Field(default_factory=list, max_length=50)
+    items: list[PlanItemInput] = Field(min_length=1, max_length=50)
+
+    @field_validator("title")
+    @classmethod
+    def clean_plan_title(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Plan title cannot be blank.")
+        return value
+
+
+class PlanItemStatusUpdate(BaseModel):
+    status: Literal["todo", "in_progress", "done", "blocked"]

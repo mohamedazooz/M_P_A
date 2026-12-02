@@ -49,10 +49,10 @@ Updated: 2026-11-29
 - [x] Web UI task list panel: a Task board panel now renders the 30 most recent durable tasks with status pills, project slugs, and IDs; clicking a row loads its history and event stream, and the board auto-refreshes every 30 seconds.
 - [ ] Web UI sub-task tree view: parent plan -> spawned task IDs mapping (persisted via save_project_memory tag master-plan) is visible only through the project memory panel; a dedicated orchestration tree view is still open.
 - [x] Multi-session support (v1): a durable ChatSession entity in the control plane (create/list/rename/archive/delete with auth + CSRF), a sessions sidebar in the web UI, and the active session ID forwarded to Hermes runs (session_id was already accepted by HermesRunRequest); per-session transcript history across browser reloads remains a follow-up.
-- [x] Telegram dashboard: a telegram-dashboard compose service (profile "telegram") running mpa_task_worker.telegram_dashboard — pinned system status + task board auto-refresh, /tasks and /cancel commands, inline cancel buttons, and deny-by-default TELEGRAM_ALLOWED_USERS enforcement; unit tests cover rendering and callback parsing.
+- [x] Single-bot Telegram notifier: Hermes is the only inbound receiver for chat/voice/files/commands; the task-worker notifier uses the same TELEGRAM_BOT_TOKEN for outbound status/incident messages only, and never polls or registers a webhook. Alert links deep-link to the matching task in the Mini App.
 - [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
-- [ ] Verify the Telegram dashboard against a real bot token and allowlist, including a cancel button round-trip.
-- [ ] Documented 409 Conflict hazard: the dashboard needs a dedicated bot token (TELEGRAM_DASHBOARD_BOT_TOKEN) when the Hermes gateway polls the same token, because Telegram allows one getUpdates consumer per bot.
+- [ ] Verify one real Telegram bot end to end: Hermes receives a message, the outbound notifier posts a task alert, and its Mini App link opens the matching task.
+- [x] Eliminate 409 Conflict hazard: only Hermes consumes inbound Telegram updates; the M_P_A notifier is outbound-only and shares the same bot token without getUpdates/webhook calls.
 
 ## Remaining end-to-end checks
 
@@ -67,18 +67,18 @@ Updated: 2026-11-29
 - [ ] Configure MPA_TEST_COMMAND per project toolchain and verify a failing test genuinely blocks pull-request publication.
 - [ ] Verify the full-pipeline-planner skill end to end: one prompt to researched subtasks, persisted plan, sequential PRs, and verified reports.
 - [ ] Verify the hardened overlay on a real host: confirm the openhands agent server honors DOCKER_HOST through the socket proxy and enable the narrowest extra proxy permission if an API call is blocked.
-- [x] VPS plan adjusted for the shared school host (www.manhattanschool.net already served by nginx on 80/443): nginx stays the edge; added infra/nginx/mpa.manhattanschool.conf (subdomain UI + /agent_api webhook path), scripts/vps_bootstrap.sh (idempotent server prep that never binds 80/443 or edits nginx), a dedicated backups profile, and docs/VPS_DEPLOYMENT_RUNBOOK.md.
+- [x] VPS plan targets the existing shared host/domain: nginx stays the edge; M_P_A UI uses loopback-only upstreams, Telegram uses Hermes long polling (no inbound webhook path), scripts/vps_bootstrap.sh prepares the host, and the backups profile remains separate.
 - [ ] Verify the scraping runtime end to end with scripts/smoke_scraping.py against a live URL, and the SDK against a running control plane via scripts/mpa_client.py.
 - [ ] Run browser-level end-to-end tests against the started UI and authenticated API.
 
 ## External prerequisites / blockers
 
 - [ ] The local .env file is absent. Full-stack startup is intentionally blocked until the owner creates it from .env.example and sets distinct service secrets.
-- [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS to trusted user IDs.
+- [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS limited to trusted user IDs. TELEGRAM_HOME_CHANNEL selects where outbound notifier messages are delivered.
 - [ ] Langfuse plugin installation inside the Hermes container requires the observability profile and project keys in the UI.
 - [ ] OPENAI_API_KEY is required for live Realtime voice and, when using OpenAI as the main model provider, Hermes reasoning.
 - [ ] OPENHANDS_LLM_API_KEY (or a separately configured supported provider) is required for actual OpenHands coding execution.
-- [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS.
+- [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS. Set TELEGRAM_HOME_CHANNEL for a group or non-DM destination; a single allowed user ID can be used as the private-chat fallback.
 - [ ] The OpenHands confirmation approval/resume UI remains a known limitation; the worker fails closed rather than approving automatically.
 - [ ] Private GitHub repository access still requires the planned GitHub App installation-token broker.
 

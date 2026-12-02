@@ -1,14 +1,21 @@
 from mpa_task_worker.telegram_dashboard import (
+    alert_buttons,
     allowed_user_ids,
-    cancel_buttons,
+    format_alert,
     format_system_status,
     format_task_board,
-    parse_cancel_callback,
+    is_alert_task,
+    task_deep_link,
 )
 
 
 def _task(task_id: str, status: str, slug: str = "sample-project") -> dict:
-    return {"id": task_id, "status": status, "project_slug": slug, "created_at": "2025-01-01T10:00:00Z"}
+    return {
+        "id": task_id,
+        "status": status,
+        "project_slug": slug,
+        "created_at": "2025-01-01T10:00:00Z",
+    }
 
 
 def test_format_task_board_lists_and_truncates():
@@ -35,67 +42,49 @@ def test_format_system_status_marks_unhealthy_services():
     assert "particle-1:free" in text
 
 
-def test_cancel_buttons_only_for_active_tasks():
-    tasks = [
-        _task("00000000-0000-4000-8000-000000000001", "completed"),
-        _task("00000000-0000-4000-8000-000000000002", "running", slug="other"),
-    ]
-    rows = cancel_buttons(tasks)
-    assert len(rows) == 1
-    assert rows[0][0]["callback_data"] == "cancel:00000000-0000-4000-8000-000000000002"
-    assert "other" in rows[0][0]["text"]
-
-
-def test_parse_cancel_callback_validates_shape():
-    assert parse_cancel_callback("cancel:not-a-uuid") is None
-    assert parse_cancel_callback("unrelated") is None
-    assert parse_cancel_callback("cancel:00000000-0000-4000-8000-000000000001") == "00000000-0000-4000-8000-000000000001"
-
-
 def test_allowed_user_ids_deny_by_default():
     assert allowed_user_ids("") == set()
     assert allowed_user_ids("garbage,, x") == set()
     assert allowed_user_ids("111, 222,notanumber") == {111, 222}
 
 
-def test_webhook_url_strips_trailing_slash():
-    from mpa_task_worker.telegram_dashboard import webhook_url
+def test_is_alert_task_only_for_failure_statuses() -> None:
+    assert is_alert_task({"status": "failed"})
+    assert is_alert_task({"status": "tests_failed"})
+    assert is_alert_task({"status": "dispatch_failed"})
+    assert not is_alert_task({"status": "running"})
+    assert not is_alert_task({"status": "completed"})
+    assert not is_alert_task({"status": "cancelled"})
 
-    assert webhook_url("https://mpa.example.com/") == "https://mpa.example.com/telegram/webhook"
-    assert webhook_url("https://mpa.example.com") == "https://mpa.example.com/telegram/webhook"
+
+def test_format_alert_includes_task_context_and_diagnostic() -> None:
+    task = _task("00000000-0000-4000-8000-000000000003", "tests_failed", slug="sample-project")
+    task["error"] = {"message": "unit tests failed"}
+    text = format_alert(task)
+    assert "sample-project" in text
+    assert "tests_failed" in text
+    assert "unit tests failed" in text
+    assert "اختر" not in text
 
 
-def test_webhook_app_rejects_missing_or_wrong_secret():
-    from fastapi import FastAPI
+def test_alert_buttons_open_the_mini_app_for_private_chats() -> None:
+    task = _task("00000000-0000-4000-8000-000000000004", "failed")
+    buttons = alert_buttons(task, "https://mpa.example.com/", chat_id=12345)
+    button = buttons[0][0]
+    assert button["web_app"]["url"].startswith("https://mpa.example.com/?")
+    assert "task_id=00000000-0000-4000-8000-000000000004" in button["web_app"]["url"]
+    assert "url" not in button
 
-    import mpa_task_worker.telegram_dashboard as td
 
-    dashboard = td.TelegramDashboard.__new__(td.TelegramDashboard)
-    dashboard._webhook_secret = "expected-secret"
-    app = td.build_webhook_app(dashboard)
-    from httpx import ASGITransport, AsyncClient
+def test_alert_buttons_use_https_for_groups() -> None:
+    task = _task("00000000-0000-4000-8000-000000000004", "failed")
+    buttons = alert_buttons(task, "https://mpa.example.com/", chat_id=-10012345)
+    button = buttons[0][0]
+    assert button["url"].startswith("https://mpa.example.com/?")
+    assert "web_app" not in button
 
-    import pytest
-
-    @pytest.mark.anyio
-    async def run():
-        transport = ASGITransport(app=app)
-        async with AsyncClient(transport=transport, base_url="http://test") as client:
-            missing = await client.post("/telegram/webhook", json={})
-            wrong = await client.post(
-                "/telegram/webhook",
-                json={},
-                headers={"X-Telegram-Bot-Api-Secret-Token": "wrong"},
-            )
-            ok = await client.post(
-                "/telegram/webhook",
-                json={"update_id": 1, "message": {"chat": {"id": 1}, "from": {"id": 1}, "text": "/status"}},
-                headers={"X-Telegram-Bot-Api-Secret-Token": "expected-secret"},
-            )
-        return missing.status_code, wrong.status_code, ok.status_code
-
-    import asyncio
-
-    missing, wrong, ok = asyncio.run(run())
-    assert (missing, wrong, ok) == (401, 401, 200)
-    assert FastAPI is not None
+def test_task_deep_link_preserves_existing_query():
+    url = task_deep_link("https://mpa.example.com/agents/?theme=dark", "runs", "abc-123")
+    assert "theme=dark" in url
+    assert "page=runs" in url
+    assert "task_id=abc-123" in url

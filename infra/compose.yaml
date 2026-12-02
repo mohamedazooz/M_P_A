@@ -17,8 +17,7 @@ services:
       - /var/cache/squid:uid=13,gid=13,mode=0755
       - /tmp:uid=13,gid=13,mode=1777
     networks:
-      research_internal:
-        ipv4_address: 172.28.0.2
+      research_internal: {}
       research_egress: {}
     healthcheck:
       test: ["CMD-SHELL", "squidclient -h 127.0.0.1 -p 3128 mgr:info >/dev/null 2>&1 || exit 1"]
@@ -96,7 +95,7 @@ services:
       - "--proxy-server"
       - "http://research-egress-proxy:3128"
       - "--allowed-hosts"
-      - "playwright-mcp,mpa-playwright-mcp,localhost,127.0.0.1"
+      - "playwright-mcp,mpa-playwright-mcp,localhost,127.0.0.1,playwright-mcp:8931,mpa-playwright-mcp:8931,localhost:8931,127.0.0.1:8931"
       - "--isolated"
     depends_on:
       research-egress-proxy:
@@ -120,7 +119,7 @@ services:
       POSTGRES_USER: mpa
       POSTGRES_PASSWORD: ${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${MPA_POSTGRES_HOST_PORT:-15432}:5432"
     volumes:
       - mpa_postgres_data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
@@ -144,12 +143,22 @@ services:
       MPA_SESSION_SECRET: ${MPA_SESSION_SECRET:?Set MPA_SESSION_SECRET in .env}
       MPA_OWNER_PASSWORD_HASH: ${MPA_OWNER_PASSWORD_HASH:-}
       MPA_ENVIRONMENT: ${MPA_ENVIRONMENT:-development}
+      MPA_AUTONOMY_MODE: ${MPA_AUTONOMY_MODE:-continuous}
       MPA_DATABASE_URL: ${MPA_DATABASE_URL_DOCKER:-postgresql+asyncpg://mpa:change-me-locally@postgres:5432/mpa}
       MPA_TASK_DISPATCHER_URL: "http://task-worker:8091"
+      MPA_ARTIFACTS_ROOT: "/workspace/artifacts"
       MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
+      N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
+      N8N_MCP_API_KEY: ${N8N_MCP_API_KEY:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
       HERMES_API_SERVER_URL: "http://hermes:8642"
       HERMES_API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
@@ -158,14 +167,17 @@ services:
         condition: service_healthy
       task-worker:
         condition: service_healthy
+    volumes:
+      - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts:ro
     ports:
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${MPA_CONTROL_PLANE_HOST_PORT:-18080}:8080"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=10)"]
       interval: 15s
-      timeout: 5s
+      timeout: 12s
       retries: 5
-    cpus: 0.15
+      start_period: 20s
+    cpus: 0.25
     mem_limit: 256m
 
   mcp-bridge:
@@ -179,19 +191,23 @@ services:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
+      MPA_TASK_WORKER_URL: "http://task-worker:8091"
     depends_on:
       control-plane:
+        condition: service_healthy
+      task-worker:
         condition: service_healthy
     networks:
       - default
     expose:
       - "8092"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz', timeout=10)"]
       interval: 15s
-      timeout: 5s
+      timeout: 12s
       retries: 5
-    cpus: 0.10
+      start_period: 20s
+    cpus: 0.20
     mem_limit: 128m
 
   hermes:
@@ -206,21 +222,28 @@ services:
       API_SERVER_HOST: "0.0.0.0"
       API_SERVER_PORT: "8642"
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
+      HF_TOKEN: ${HF_TOKEN:-}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
+      N8N_MCP_API_KEY: ${N8N_MCP_API_KEY:-}
+      OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      HERMES_LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-${LANGFUSE_HOST:-http://langfuse:3000}}
+      HERMES_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      HERMES_LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      HERMES_LANGFUSE_CAPTURE: ${HERMES_LANGFUSE_CAPTURE:-metadata}
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
       NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse"
     volumes:
       - hermes_data:/opt/data
-      - ./hermes/config.yaml:/opt/data/.hermes/config.yaml:ro
+      - ./hermes/config.yaml:/opt/mpa-config/config.yaml:ro
       - ./hermes/skills:/opt/mpa-skills:ro
     depends_on:
       mcp-bridge:
@@ -229,7 +252,12 @@ services:
         condition: service_healthy
     expose:
       - "8642"
-    command: ["gateway", "run"]
+    # Copy config into the writable Hermes data volume at startup. A single-file
+    # bind mount directly at config.yaml prevents Hermes atomic config updates.
+    command:
+      - "sh"
+      - "-c"
+      - "cp /opt/mpa-config/config.yaml /opt/data/.hermes/config.yaml && exec sleep infinity"
     networks:
       - default
       - research_internal
@@ -240,12 +268,17 @@ services:
     build:
       context: ../../openhands-sdk
       dockerfile_inline: |
+        FROM docker:cli AS docker_cli
         FROM ghcr.io/astral-sh/uv:latest AS uv
         FROM python:3.12-slim
         COPY --from=uv /uv /uvx /bin/
+        COPY --from=docker_cli /usr/local/bin/docker /usr/local/bin/docker
         WORKDIR /opt/openhands
         COPY . .
-        RUN uv sync --frozen --package openhands-agent-server --no-dev
+        RUN apt-get update \
+            && apt-get install -y --no-install-recommends git \
+            && rm -rf /var/lib/apt/lists/* \
+            && uv sync --frozen --package openhands-agent-server --no-dev
         ENV HOME=/opt/openhands
         EXPOSE 8000
         CMD ["uv", "run", "--frozen", "--package", "openhands-agent-server", "agent-server", "--host", "0.0.0.0", "--port", "8000"]
@@ -259,7 +292,9 @@ services:
       OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-768m}
       OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
       OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
+      OH_CONVERSATION_IMAGE: "ghcr.io/openhands/agent-server:latest-python-minimal"
       OH_ENABLE_BROWSER: "false"
+      OH_PRELOAD_TOOLS: "false"
       OH_CONVERSATION_IDLE_TTL_SECONDS: "300"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
@@ -269,8 +304,8 @@ services:
       - "8000"
     security_opt:
       - no-new-privileges:true
-    cpus: 0.15
-    mem_limit: 256m
+    cpus: 0.50
+    mem_limit: 512m
 
   task-worker:
     build:
@@ -295,6 +330,8 @@ services:
       OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openrouter/particle-ai/particle-1:free}
       OPENHANDS_LLM_API_KEY: ${OPENROUTER_API_KEY:-${OPENHANDS_LLM_API_KEY:-}}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+      KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       GITHUB_APP_INSTALLATION_ID: ${GITHUB_APP_INSTALLATION_ID:-}
@@ -312,18 +349,19 @@ services:
     expose:
       - "8091"
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=3)"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz', timeout=10)"]
       interval: 15s
-      timeout: 5s
+      timeout: 12s
       retries: 5
-    cpus: 0.15
+      start_period: 45s
+    cpus: 0.30
     mem_limit: 256m
 
-  telegram-dashboard:
+  telegram-notifier:
     build:
       context: ..
       dockerfile: services/task-worker/Dockerfile
-    container_name: mpa-telegram-dashboard
+    container_name: mpa-telegram-notifier
     profiles: ["telegram"]
     restart: unless-stopped
     command: ["python", "-m", "mpa_task_worker.telegram_dashboard"]
@@ -331,28 +369,23 @@ services:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      TELEGRAM_DASHBOARD_BOT_TOKEN: ${TELEGRAM_DASHBOARD_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS: ${MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS:-30}
-      MPA_TELEGRAM_WEBHOOK_BASE_URL: ${MPA_TELEGRAM_WEBHOOK_BASE_URL:-}
-      MPA_TELEGRAM_WEBHOOK_SECRET: ${MPA_TELEGRAM_WEBHOOK_SECRET:-}
-      MPA_TELEGRAM_WEBHOOK_LISTEN_PORT: ${MPA_TELEGRAM_WEBHOOK_LISTEN_PORT:-8090}
+      MPA_WEB_UI_URL: ${MPA_WEB_UI_URL:-}
     depends_on:
       control-plane:
         condition: service_healthy
-    expose:
-      - "8090"
-    ports:
-      - "127.0.0.1:8090:8090"
     security_opt:
       - no-new-privileges:true
     cpus: 0.05
     mem_limit: 96m
-
   web:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
+      args:
+        VITE_BASE_PATH: ${MPA_WEB_BASE_PATH:-/}
     container_name: mpa-web
     profiles: ["assistant"]
     restart: unless-stopped
@@ -360,7 +393,7 @@ services:
       control-plane:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8081:80"
+      - "127.0.0.1:${MPA_WEB_HOST_PORT:-18081}:80"
     cpus: 0.05
     mem_limit: 96m
 
@@ -379,7 +412,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "127.0.0.1:3080:3000"
+      - "127.0.0.1:${MPA_LANGFUSE_HOST_PORT:-13080}:3000"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:3000/api/public/health"]
       interval: 20s
