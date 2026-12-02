@@ -12,6 +12,7 @@ from .activities import (
     publish_task_pull_request,
     run_independent_review,
     run_repository_test_suite,
+    validate_test_gate,
 )
 from .config import get_settings
 
@@ -32,43 +33,44 @@ async def create_openhands_conversation(
     payload: dict[str, Any], repo_path: str, base_commit: str
 ) -> str:
     # The task ID is also included in OpenHands tags for external reconciliation.
-    return await OpenHandsClient().start_conversation(payload, Path(repo_path), base_commit)
+    async with OpenHandsClient() as client:
+        return await client.start_conversation(payload, Path(repo_path), base_commit)
 
 
 @DBOS.step(timeout_seconds=120, retries_allowed=True, max_attempts=3, interval_seconds=2)
 async def start_openhands_conversation(conversation_id: str) -> str:
-    client = OpenHandsClient()
-    info = await client.get_conversation(conversation_id)
-    status = str(info.get("execution_status") or "").lower()
-    if status in {"idle", "paused"}:
-        await client.run_conversation(conversation_id)
-        return "running"
-    return status
+    async with OpenHandsClient() as client:
+        info = await client.get_conversation(conversation_id)
+        status = str(info.get("execution_status") or "").lower()
+        if status in {"idle", "paused"}:
+            await client.run_conversation(conversation_id)
+            return "running"
+        return status
 
 
 @DBOS.step(preemptible=True, timeout_seconds=86400)
 async def wait_for_openhands_conversation(conversation_id: str) -> str:
-    client = OpenHandsClient()
-    while True:
-        info = await client.get_conversation(conversation_id)
-        status = str(info.get("execution_status") or "").lower()
-        if status in {"finished", "error", "stuck"}:
-            return status
-        if status == "waiting_for_confirmation":
-            raise RuntimeError(
-                "OpenHands requested confirmation, but the approval bridge is not enabled yet."
-            )
-        await asyncio.sleep(get_settings().poll_interval_seconds)
+    async with OpenHandsClient() as client:
+        while True:
+            info = await client.get_conversation(conversation_id)
+            status = str(info.get("execution_status") or "").lower()
+            if status in {"finished", "error", "stuck"}:
+                return status
+            if status == "waiting_for_confirmation":
+                raise RuntimeError(
+                    "OpenHands requested confirmation, but the approval bridge is not enabled yet."
+                )
+            await asyncio.sleep(get_settings().poll_interval_seconds)
 
 
 @DBOS.step(timeout_seconds=900, retries_allowed=True, max_attempts=3, interval_seconds=2)
 async def collect_and_persist_artifact(
     payload: dict[str, Any], conversation_id: str, base_commit: str
 ) -> dict[str, Any]:
-    client = OpenHandsClient()
-    final_text = await client.final_response(conversation_id)
-    diff = await client.git_diff(conversation_id)
-    changes = await client.git_changes(conversation_id)
+    async with OpenHandsClient() as client:
+        final_text = await client.final_response(conversation_id)
+        diff = await client.git_diff(conversation_id)
+        changes = await client.git_changes(conversation_id)
     settings = get_settings()
     project_slug = str(payload["project_slug"])
     task_id = str(payload["task_id"])
@@ -87,7 +89,9 @@ async def collect_and_persist_artifact(
     }
     await asyncio.to_thread(
         artifact_path.write_text,
-        json.dumps(artifact, indent=2, ensure_ascii=False, default=str),
+        # Compact JSON: full diffs can be large, and indentation doubles the
+        # write cost and artifact size on a small VPS disk.
+        json.dumps(artifact, ensure_ascii=False, default=str, separators=(",", ":")),
         "utf-8",
     )
     return {
@@ -125,6 +129,12 @@ async def publish_github_pull_request(
 
 @DBOS.workflow()
 async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
+    # DBOS creates the workflow/step spans when enable_otlp is active. Add only
+    # opaque routing identifiers; never attach prompts, diffs, or source files.
+    span = DBOS.span
+    if span is not None:
+        span.set_attribute("mpa.project.slug", str(payload.get("project_slug", "unknown")))
+        span.set_attribute("mpa.task.id", str(payload.get("task_id", "unknown")))
     task_id = str(payload["task_id"])
     project_slug = str(payload["project_slug"])
     conversation_id: str | None = None
@@ -171,21 +181,30 @@ async def run_coding_task(payload: dict[str, Any]) -> dict[str, Any]:
         result["tests"] = {
             key: value for key, value in tests.items() if key != "output_tail"
         }
-        if tests["status"] == "failed":
+        try:
+            validate_test_gate(
+                tests,
+                allow_unverified=get_settings().allow_unverified_pull_requests,
+            )
+        except Exception as exc:
+            event_name = "task.tests_failed" if tests.get("status") == "failed" else "task.tests_skipped"
             await report_event(
                 task_id,
-                "task.tests_failed",
-                {"reason": "Repository tests failed in the task worktree."},
+                event_name,
+                {"reason": str(exc)[:1000], "status": tests.get("status", "unknown")},
             )
-            raise RuntimeError(
-                "Repository tests failed; refusing to publish a pull request. "
-                + str(tests.get("output_tail") or "")[:1200]
-            )
+            raise RuntimeError(str(exc)) from exc
         if tests["status"] == "passed":
             await report_event(
                 task_id,
                 "task.tests_passed",
                 {"command": tests.get("command", "")},
+            )
+        elif tests["status"] == "skipped":
+            await report_event(
+                task_id,
+                "task.tests_skipped_allowed",
+                {"warning": "PR publication explicitly allowed without repository tests."},
             )
 
         # Independent model review is advisory; deterministic test failures

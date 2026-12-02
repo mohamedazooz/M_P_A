@@ -5,9 +5,10 @@ from collections.abc import AsyncIterator
 from typing import Annotated
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .auth import require_api_token, require_authenticated_read, require_authenticated_write
@@ -256,7 +257,29 @@ async def create_task(
             payload={"project_slug": project.slug, "task_type": payload.task_type},
         )
     )
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Two identical requests can race past the SELECT above. The unique
+        # constraint keeps a single task; resolve the loser to that task
+        # instead of surfacing a 500 to the client.
+        await session.rollback()
+        existing = await session.scalar(
+            select(Task).where(Task.idempotency_key == idempotency_key)
+        )
+        if existing is None:
+            raise HTTPException(status_code=409, detail="Task creation conflicted; retry the request.")
+        if existing.request_hash != request_hash:
+            raise HTTPException(
+                status_code=409,
+                detail="Idempotency-Key was already used for a different request",
+            )
+        project = await session.get(Project, existing.project_id)
+        if project is None:
+            raise HTTPException(status_code=409, detail="Task project no longer exists")
+        if existing.status in {"dispatch_failed", "dispatching"}:
+            await _dispatch_task(existing, project, session)
+        return _task_view(existing, project)
     await session.refresh(task)
     await _dispatch_task(task, project, session)
     return _task_view(task, project)
@@ -348,6 +371,7 @@ async def list_recent_task_events(
 @router.get("/v1/tasks/{task_id}/events")
 async def stream_task_events(
     task_id: UUID,
+    request: Request,
     _identity: Annotated[str, Depends(require_authenticated_read)],
     after_id: Annotated[int, Query(ge=0)] = 0,
 ) -> StreamingResponse:
@@ -359,6 +383,8 @@ async def stream_task_events(
     async def event_stream() -> AsyncIterator[str]:
         last_id = after_id
         while True:
+            if await request.is_disconnected():
+                break
             async with SessionLocal() as session:
                 task_row = await session.get(Task, task_id)
                 events = await session.scalars(
@@ -378,7 +404,9 @@ async def stream_task_events(
             ):
                 break
             yield ": keep-alive\n\n"
-            await asyncio.sleep(1)
+            # 2s keeps the UI responsive while halving database polling load on
+            # the small VPS (each open stream costs two queries per tick).
+            await asyncio.sleep(2)
 
     return StreamingResponse(
         event_stream(),

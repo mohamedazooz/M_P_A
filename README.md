@@ -103,6 +103,8 @@ Hermes keeps personal memory and conversation history. M_P_A adds durable projec
 
 Run a provider smoke test with `python scripts/smoke_research_mcp.py "your research query"` from the Hermes MCP Bridge virtual environment. This verifies Exa and Firecrawl tool discovery, search, and a Firecrawl scrape.
 
+See [voice and observability integrations](docs/VOICE_AND_OBSERVABILITY.md) for LangSmith/ElevenLabs for the optional ElevenLabs provider, private token exchange, LangSmith OTLP tracing, and coding-task test gate.
+
 See [OpenRouter and factory setup](docs/OPENROUTER_AND_FACTORY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/AGENT_OPERATING_MODEL.md](docs/AGENT_OPERATING_MODEL.md), and [docs/RESEARCH_AND_AGENT_RUNBOOK.md](docs/RESEARCH_AND_AGENT_RUNBOOK.md) for trust boundaries, memory policy, research workflow, and execution decisions.
 
 See [Kaggle + Hugging Face runtime](docs/KAGGLE_HUGGINGFACE_RUNTIME.md) for private GPU notebook management, HF Inference Providers, private Buckets, token scopes, and artifact-handling rules.
