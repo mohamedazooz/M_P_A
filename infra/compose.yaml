@@ -1,4 +1,10 @@
 # Local stack. DBOS uses PostgreSQL for durable workflows; no Temporal Cloud, Redis, or payment card.
+x-logging: &default-logging
+  driver: "json-file"
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   research-egress-proxy:
     build:
@@ -6,6 +12,7 @@ services:
     container_name: mpa-research-egress-proxy
     profiles: ["assistant", "evidence"]
     restart: unless-stopped
+    logging: *default-logging
     read_only: true
     user: "13:13"
     cap_drop: [ALL]
@@ -34,6 +41,7 @@ services:
     container_name: mpa-intiligence-mcp
     profiles: ["evidence"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     read_only: true
     user: "10001:10001"
@@ -77,6 +85,7 @@ services:
     container_name: mpa-playwright-mcp
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     security_opt:
       - no-new-privileges:true
@@ -114,6 +123,7 @@ services:
     image: pgvector/pgvector:pg17
     container_name: mpa-postgres
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_DB: mpa
       POSTGRES_USER: mpa
@@ -138,6 +148,7 @@ services:
     container_name: mpa-control-plane
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_SESSION_SECRET: ${MPA_SESSION_SECRET:?Set MPA_SESSION_SECRET in .env}
@@ -152,7 +163,7 @@ services:
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${GEMINI_API_KEY_1:-}}
       HF_TOKEN: ${HF_TOKEN:-}
       KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
@@ -194,6 +205,7 @@ services:
     container_name: mpa-hermes-mcp-bridge
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
@@ -222,6 +234,7 @@ services:
     container_name: mpa-hermes
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       HOME: "/opt/data"
       HERMES_HOME: "/opt/data/.hermes"
@@ -233,7 +246,7 @@ services:
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-${GEMINI_API_KEY_1:-}}
       N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
       N8N_MCP_API_KEY: ${N8N_MCP_API_KEY:-}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
@@ -264,7 +277,7 @@ services:
     command:
       - "sh"
       - "-c"
-      - "cp /opt/mpa-config/config.yaml /opt/data/.hermes/config.yaml && exec sleep infinity"
+      - "cp /opt/mpa-config/config.yaml /opt/data/.hermes/config.yaml && exec /opt/hermes/.venv/bin/hermes gateway run"
     networks:
       - default
       - research_internal
@@ -292,6 +305,7 @@ services:
     container_name: mpa-openhands-server
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       SESSION_API_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
       OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:?Set OPENHANDS_SECRET_KEY in .env}
@@ -321,6 +335,7 @@ services:
     container_name: mpa-task-worker
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
       MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
@@ -377,6 +392,7 @@ services:
     container_name: mpa-telegram-notifier
     profiles: ["telegram"]
     restart: unless-stopped
+    logging: *default-logging
     command: ["python", "-m", "mpa_task_worker.telegram_dashboard"]
     environment:
       MPA_API_TOKEN: ${MPA_API_TOKEN:?Set MPA_API_TOKEN in .env}
@@ -386,6 +402,9 @@ services:
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS: ${MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS:-30}
       MPA_WEB_UI_URL: ${MPA_WEB_UI_URL:-}
+      MPA_BACKUPS_DIR: /backups
+    volumes:
+      - ${MPA_BACKUPS_HOST_ROOT:-/tmp}:/backups:ro
     depends_on:
       control-plane:
         condition: service_healthy
@@ -402,6 +421,7 @@ services:
     container_name: mpa-web
     profiles: ["assistant"]
     restart: unless-stopped
+    logging: *default-logging
     depends_on:
       control-plane:
         condition: service_healthy
@@ -415,6 +435,7 @@ services:
     container_name: mpa-langfuse
     profiles: ["observability"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       DATABASE_URL: postgresql://mpa:${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}@postgres:5432/langfuse
       NEXTAUTH_URL: http://langfuse:3000
@@ -439,6 +460,7 @@ services:
     container_name: mpa-db-backup
     profiles: ["vps", "backups"]
     restart: unless-stopped
+    logging: *default-logging
     environment:
       PGPASSWORD: ${MPA_POSTGRES_PASSWORD:?Set MPA_POSTGRES_PASSWORD in .env}
     entrypoint: ["/bin/sh", "-c"]
@@ -467,6 +489,7 @@ services:
     container_name: mpa-caddy
     profiles: ["vps"]
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "80:80"
       - "443:443"
