@@ -416,6 +416,7 @@ services:
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
+      network: host
       args:
         VITE_BASE_PATH: ${MPA_WEB_BASE_PATH:-/}
     container_name: mpa-web
