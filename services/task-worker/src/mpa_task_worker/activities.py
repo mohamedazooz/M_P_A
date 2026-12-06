@@ -494,10 +494,11 @@ class OpenHandsClient:
         return str(result.get("response") or "")
 
     async def git_diff(self, conversation_id: str) -> dict[str, Any]:
+        workspace = await self.workspace_path(conversation_id)
         return await self.request(
             "GET",
             "/api/conversations/" + conversation_id + "/git/diff",
-            params={"path": "/workspace", "ref": "HEAD"},
+            params={"path": workspace, "ref": "HEAD"},
             timeout=180.0,
         )
 
