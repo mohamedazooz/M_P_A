@@ -86,7 +86,7 @@ services:
     cpus: 0.20
     tmpfs:
       - /tmp:mode=1777
-      - /home/node/.cache:mode=0755
+      - /home/node/.cache:uid=1000,gid=1000,mode=0755
     command:
       - "--port"
       - "8931"
@@ -150,7 +150,6 @@ services:
       MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       HF_TOKEN: ${HF_TOKEN:-}
@@ -161,8 +160,11 @@ services:
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
+      ELEVENLABS_WEBHOOK_SECRET: ${ELEVENLABS_WEBHOOK_SECRET:-}
+      ELEVENLABS_ENDPOINT: ${ELEVENLABS_ENDPOINT:-https://www.manhattanschool.net/agents}
       ELEVENLABS_AGENT_ID: ${ELEVENLABS_AGENT_ID:-}
       MPA_TRACING_ENABLED: ${MPA_TRACING_ENABLED:-false}
+      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
       MPA_TRACING_SAMPLE_RATE: ${MPA_TRACING_SAMPLE_RATE:-0.05}
       LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
       LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
@@ -231,19 +233,15 @@ services:
       API_SERVER_KEY: ${HERMES_API_SERVER_KEY:?Set HERMES_API_SERVER_KEY in .env}
       HF_TOKEN: ${HF_TOKEN:-}
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      EXA_API_KEY: ${EXA_API_KEY:-}
+      FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
       N8N_MCP_API_KEY: ${N8N_MCP_API_KEY:-}
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
-      LANGFUSE_HOST: ${LANGFUSE_HOST:-http://langfuse:3000}
-      HERMES_LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-${LANGFUSE_HOST:-http://langfuse:3000}}
-      HERMES_LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
-      HERMES_LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
-      HERMES_LANGFUSE_CAPTURE: ${HERMES_LANGFUSE_CAPTURE:-metadata}
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
@@ -259,17 +257,16 @@ services:
         condition: service_healthy
     expose:
       - "8642"
-    # Copy config into the writable Hermes data volume at startup. A single-file
-    # bind mount directly at config.yaml prevents Hermes atomic config updates.
+    # Merge base config with any persistent custom MCP servers into the writable Hermes volume.
     command:
       - "sh"
       - "-c"
-      - "cp /opt/mpa-config/config.yaml /opt/data/.hermes/config.yaml && exec sleep infinity"
+      - "/opt/hermes/.venv/bin/python -P /opt/mpa-skills/mpa-tool-manager/scripts/sync_config.py && exec sleep infinity"
     networks:
       - default
       - research_internal
-    cpus: 0.35
-    mem_limit: 512m
+    cpus: 0.75
+    mem_limit: 1024m
 
   openhands:
     build:
@@ -295,7 +292,7 @@ services:
     environment:
       SESSION_API_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
       OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:?Set OPENHANDS_SECRET_KEY in .env}
-      OH_CONVERSATION_RUNTIME: "docker"
+      OH_CONVERSATION_RUNTIME: ${OPENHANDS_CONVERSATION_RUNTIME:-local}
       OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-768m}
       OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
       OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
@@ -340,6 +337,7 @@ services:
       MPA_TEST_TIMEOUT_SECONDS: ${MPA_TEST_TIMEOUT_SECONDS:-900}
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       OPENHANDS_AGENT_SERVER_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
+      OPENHANDS_CONVERSATION_RUNTIME: ${OPENHANDS_CONVERSATION_RUNTIME:-local}
       OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openrouter/particle-ai/particle-1:free}
       OPENHANDS_LLM_API_KEY: ${OPENROUTER_API_KEY:-${OPENHANDS_LLM_API_KEY:-}}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}

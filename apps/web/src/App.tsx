@@ -1,9 +1,37 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import ArchitectureMap from "./ArchitectureMap";
-const ElevenLabsVoice = lazy(() => import("./ElevenLabsVoice"));
+import ElevenLabsVoice from "./ElevenLabsVoice";
+import { VoiceMiniApp } from "./components/VoiceMiniApp";
+import {
+  Activity,
+  AlertCircle,
+  Bot,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  Code2,
+  Cpu,
+  FolderGit2,
+  LayoutDashboard,
+  ListTodo,
+  LogOut,
+  MessageSquare,
+  Mic,
+  Network,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings,
+  ShieldAlert,
+  Sparkles,
+  Terminal,
+  Wrench,
+  Zap,
+} from "lucide-react";
 
 type TranscriptItem = { role: "user" | "assistant" | "system"; text: string };
 const TranscriptMessage = memo(function TranscriptMessage({ item }: { item: TranscriptItem }) {
@@ -36,6 +64,22 @@ type AgentConfig = { profiles: AgentProfileRow[]; modes: Record<AgentModeName, A
 type ModelRoleRow = { role: ModelRoleName; label: string; provider: ModelProvider; model: string; reasoning_effort: "none" | "minimal" | "low" | "medium" | "high" | "xhigh"; configured: boolean; updated_at?: string | null };
 type ProviderReadiness = { openrouter: { configured: boolean }; gemini: { configured: boolean }; huggingface: { configured: boolean } };
 type ModelCatalogEntry = { id: string; name: string; context_length?: number; prompt_price_per_token?: string; completion_price_per_token?: string; supported_parameters?: string[] };
+type ModelPreset = { provider: Exclude<ModelProvider, "">; id: string; label: string; tier: "free" | "paid"; disabled?: boolean; reason?: string };
+
+const MODEL_PRESETS: ModelPreset[] = [
+  { provider: "gemini", id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (FREE · Recommended)", tier: "free" },
+  { provider: "gemini", id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (FREE · Fast)", tier: "free" },
+  { provider: "gemini", id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (FREE Tier · Reasoning)", tier: "free" },
+  { provider: "openrouter", id: "nvidia/nemotron-3.5-lightning:free", label: "Nemotron 3.5 Lightning (FREE · Tools)", tier: "free" },
+  { provider: "openrouter", id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B (FREE · Tools)", tier: "free" },
+  { provider: "openrouter", id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra 550B (FREE · Tools)", tier: "free" },
+  { provider: "openrouter", id: "google/gemma-4-26b-a4b-it:free", label: "Gemma 4 26B (FREE · Tools)", tier: "free" },
+  { provider: "openrouter", id: "anthropic/claude-opus-4.6", label: "Claude Opus 4.6 (PAID · Credits Req)", tier: "paid" },
+  { provider: "openrouter", id: "openai/gpt-5", label: "OpenAI GPT-5 (PAID · Credits Req)", tier: "paid" },
+  { provider: "openrouter", id: "deepseek/deepseek-chat", label: "DeepSeek Chat (PAID · Credits Req)", tier: "paid" },
+  { provider: "openrouter", id: "meta-llama/llama-3.3-70b-instruct:free", label: "Llama 3.3 70B Free (DISABLED · 404)", tier: "free", disabled: true, reason: "Removed from OpenRouter free tier (404)" },
+  { provider: "huggingface", id: "Qwen/Qwen2.5-72B-Instruct", label: "HF Qwen 2.5 72B (DISABLED · 402 Credits)", tier: "free", disabled: true, reason: "HF Inference credits exhausted (402)" },
+];
 type SystemStatus = {
   overall: string;
   checked_at: string;
@@ -43,7 +87,6 @@ type SystemStatus = {
   inference: { provider: string; model?: string; ready: boolean };
   github: { app_ready: boolean };
   realtime: { ready: boolean; model: string };
-  elevenlabs?: { ready: boolean };
   worker: { concurrency: number };
 };
 
@@ -61,22 +104,14 @@ async function responseError(response: Response): Promise<string> {
   }
 }
 
-function waitForIceGatheringComplete(pc: RTCPeerConnection): Promise<void> {
-  if (pc.iceGatheringState === "complete") return Promise.resolve();
-  return new Promise((resolve) => {
-    const onChange = () => {
-      if (pc.iceGatheringState === "complete") {
-        pc.removeEventListener("icegatheringstatechange", onChange);
-        resolve();
-      }
-    };
-    pc.addEventListener("icegatheringstatechange", onChange);
-  });
-}
-
 export default function App() {
+  const isMiniAppPath =
+    typeof window !== "undefined" &&
+    (window.location.pathname.replace(/\/+$/, "").endsWith("/miniapp") ||
+      Boolean(window.Telegram?.WebApp?.initData));
+  const [showVoiceMiniApp, setShowVoiceMiniApp] = useState(isMiniAppPath);
   const [authState, setAuthState] = useState<"checking" | "anonymous" | "authenticated">("checking");
-  const [activePage, setActivePage] = useState<"chat" | "runs" | "activity" | "review" | "plans" | "reasoning" | "system" | "models" | "agents" | "tools">("chat");
+  const [activePage, setActivePage] = useState<"dashboard" | "chat" | "runs" | "activity" | "review" | "plans" | "reasoning" | "system" | "models" | "agents" | "tools">("dashboard");
   const [correctionText, setCorrectionText] = useState("");
   const [password, setPassword] = useState("");
   const [csrf, setCsrf] = useState("");
@@ -114,6 +149,9 @@ export default function App() {
   const [skillDraftInstructions, setSkillDraftInstructions] = useState("");
   const [skillDraftMode, setSkillDraftMode] = useState<SkillRow["mode"]>("both");
   const [skillBusy, setSkillBusy] = useState(false);
+  const [dashTaskPage, setDashTaskPage] = useState(1);
+  const [dashActivityPage, setDashActivityPage] = useState(1);
+  const [modelTierFilter, setModelTierFilter] = useState<"all" | "free" | "paid">("all");
   const [integrationStatus, setIntegrationStatus] = useState<IntegrationStatus | null>(null);
   const [integrationBusy, setIntegrationBusy] = useState("");
   const [integrationOutput, setIntegrationOutput] = useState("");
@@ -146,16 +184,11 @@ export default function App() {
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
-  const [voiceProvider, setVoiceProvider] = useState<"openai" | "elevenlabs">("openai");
   const [elevenLabsActive, setElevenLabsActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeSessionRuns, setActiveSessionRuns] = useState<string[]>([]);
   const [error, setError] = useState("");
 
-  const peerRef = useRef<RTCPeerConnection | null>(null);
-  const channelRef = useRef<RTCDataChannel | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const handledCallsRef = useRef<Set<string>>(new Set());
   const assistantDraftsRef = useRef<Map<string, string>>(new Map());
   const handledRunCompletionRef = useRef<Set<string>>(new Set());
   const restoredRunsRef = useRef<Set<string>>(new Set());
@@ -163,7 +196,6 @@ export default function App() {
   const selectedSessionRef = useRef(selectedSessionId);
   selectedSessionRef.current = selectedSessionId;
   const taskAbortRef = useRef<AbortController | null>(null);
-  const audioRef = useRef<HTMLAudioElement | null>(null);
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadProjectPlans = useCallback(async (slug: string) => {
@@ -830,197 +862,6 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     return result.run_id as string;
   }, [csrf, projectSlug, selectedSessionId, selectedMode, streamRunEvents]);
 
-  const sendToolOutput = useCallback((callId: string, output: unknown) => {
-    const channel = channelRef.current;
-    if (!channel || channel.readyState !== "open") return;
-    channel.send(JSON.stringify({
-      type: "conversation.item.create",
-      item: {
-        type: "function_call_output",
-        call_id: callId,
-        output: JSON.stringify(output),
-      },
-    }));
-    channel.send(JSON.stringify({ type: "response.create" }));
-  }, []);
-
-  const executeVoiceTool = useCallback(async (name: string, callId: string, rawArguments: string) => {
-    if (handledCallsRef.current.has(callId)) return;
-    handledCallsRef.current.add(callId);
-    let args: Record<string, unknown>;
-    try {
-      args = JSON.parse(rawArguments || "{}");
-    } catch {
-      sendToolOutput(callId, { error: "Tool arguments were not valid JSON." });
-      return;
-    }
-
-    try {
-      if (name === "delegate_to_hermes") {
-        const requestText = typeof args.input === "string" ? args.input : "";
-        if (!requestText.trim()) throw new Error("The delegated request was empty.");
-        const id = await startHermesRun(requestText);
-        sendToolOutput(callId, { status: "accepted", run_id: id, message: "Hermes accepted the request. Progress is streaming in the task panel." });
-        addTranscript("system", "Task accepted by Hermes: " + id);
-        return;
-      }
-
-      if (name === "list_projects") {
-        const response = await fetch(apiUrl("/v1/projects"), { credentials: "same-origin" });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      if (name === "search_project_memory") {
-        const slug = typeof args.project_slug === "string" ? args.project_slug : projectSlug.trim();
-        if (!slug) throw new Error("Choose a project before searching project memory.");
-        const query = typeof args.query === "string" ? args.query.trim() : "";
-        const limit = typeof args.limit === "number" ? Math.max(1, Math.min(100, Math.floor(args.limit))) : 20;
-        const url = apiUrl("/v1/projects/") + encodeURIComponent(slug) + "/memory?limit=" + limit +
-          (query ? "&query=" + encodeURIComponent(query) : "");
-        const response = await fetch(url, { credentials: "same-origin" });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, { project_slug: slug, memories: await response.json() });
-        return;
-      }
-
-      if (name === "save_project_memory") {
-        const slug = typeof args.project_slug === "string" ? args.project_slug : projectSlug.trim();
-        if (!slug) throw new Error("Choose a project before saving project memory.");
-        const response = await fetch(apiUrl("/v1/projects/") + encodeURIComponent(slug) + "/memory", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
-          body: JSON.stringify({
-            title: args.title,
-            content: args.content,
-            memory_type: args.memory_type || "note",
-            tags: Array.isArray(args.tags) ? args.tags : [],
-            ...(typeof args.source === "string" ? { source: args.source } : {}),
-            ...(typeof args.confidence === "number" ? { confidence: args.confidence } : {}),
-          }),
-        });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      if (name === "start_coding_task") {
-        const slug = typeof args.project_slug === "string" ? args.project_slug : projectSlug.trim();
-        const promptText = typeof args.prompt === "string" ? args.prompt : "";
-        if (!slug) throw new Error("Choose a registered project before starting a coding task.");
-        if (!promptText.trim()) throw new Error("The coding task prompt was empty.");
-        const baseCommit = typeof args.base_commit === "string" ? args.base_commit : "";
-        const response = await fetch(apiUrl("/v1/tasks"), {
-          method: "POST",
-          credentials: "same-origin",
-          headers: {
-            "Content-Type": "application/json",
-            "X-CSRF-Token": csrf,
-            "Idempotency-Key": callId,
-          },
-          body: JSON.stringify({
-            project_slug: slug,
-            prompt: promptText,
-            task_type: "coding",
-            ...(baseCommit ? { base_commit: baseCommit } : {}),
-          }),
-        });
-        if (!response.ok) throw new Error(await responseError(response));
-        const result = await response.json();
-        setTaskId(result.id);
-        setSelectedTask(result as CodingTask);
-        setCodingTasks((items) => [result as CodingTask, ...items.filter((item) => item.id !== result.id)].slice(0, 30));
-        setTaskArtifact(null);
-        setTaskStatus(result.status);
-        setTaskEvents([]);
-        void streamTaskEvents(result.id);
-        sendToolOutput(callId, {
-          task_id: result.id,
-          project_slug: slug,
-          status: result.status,
-          workflow_id: result.workflow_id,
-          message: "The durable coding task was submitted. Its status and progress are visible in the task panel.",
-        });
-        addTranscript("system", "Coding task submitted for " + slug + ": " + result.id + " (" + result.status + ")");
-        return;
-      }
-
-      if (name === "get_coding_task") {
-        const id = typeof args.task_id === "string" ? args.task_id : taskId;
-        if (!id) throw new Error("No coding task ID is available.");
-        const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id), { credentials: "same-origin" });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      if (name === "cancel_coding_task") {
-        const id = typeof args.task_id === "string" ? args.task_id : taskId;
-        if (!id) throw new Error("No coding task ID is available.");
-        const response = await fetch(apiUrl("/v1/tasks/") + encodeURIComponent(id) + "/cancel", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "X-CSRF-Token": csrf },
-        });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      if (name === "get_hermes_run") {
-        const id = typeof args.run_id === "string" ? args.run_id : runId;
-        if (!id) throw new Error("No run ID is available.");
-        const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(id), { credentials: "same-origin" });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      if (name === "stop_hermes_run") {
-        const id = typeof args.run_id === "string" ? args.run_id : runId;
-        if (!id) throw new Error("No active run ID is available.");
-        const response = await fetch(apiUrl("/v1/hermes/runs/") + encodeURIComponent(id) + "/stop", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "X-CSRF-Token": csrf },
-        });
-        if (!response.ok) throw new Error(await responseError(response));
-        sendToolOutput(callId, await response.json());
-        return;
-      }
-
-      sendToolOutput(callId, { error: "Unsupported tool: " + name });
-    } catch (err) {
-      const message = err instanceof Error ? err.message : "Tool execution failed.";
-      sendToolOutput(callId, { error: message });
-      addTranscript("system", "Voice tool error: " + message);
-    }
-  }, [addTranscript, csrf, projectSlug, runId, sendToolOutput, startHermesRun, streamTaskEvents, taskId]);
-
-  const handleRealtimeEvent = useCallback((event: Record<string, any>) => {
-    if (event.type === "conversation.item.input_audio_transcription.completed" && event.transcript) {
-      addTranscript("user", String(event.transcript));
-    }
-    if ((event.type === "response.audio_transcript.done" || event.type === "response.output_audio_transcript.done") && event.transcript) {
-      addTranscript("assistant", String(event.transcript));
-    }
-    if (event.type === "response.function_call_arguments.done") {
-      void executeVoiceTool(String(event.name || ""), String(event.call_id || ""), String(event.arguments || "{}"));
-    }
-    if (event.type === "response.output_item.done" && event.item?.type === "function_call") {
-      void executeVoiceTool(
-        String(event.item.name || ""),
-        String(event.item.call_id || ""),
-        String(event.item.arguments || "{}"),
-      );
-    }
-    if (event.type === "error") {
-      addTranscript("system", "Realtime error: " + String(event.error?.message || "Unknown error"));
-    }
-  }, [addTranscript, executeVoiceTool]);
-
   const login = async (event: FormEvent) => {
     event.preventDefault();
     setError("");
@@ -1179,99 +1020,14 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
   };
 
   const stopVoice = useCallback(() => {
-    if (voiceProvider === "elevenlabs") {
-      setElevenLabsActive(false);
-      setVoiceStatus("off");
-      return;
-    }
-    channelRef.current?.close();
-    channelRef.current = null;
-    peerRef.current?.close();
-    peerRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    if (audioRef.current) audioRef.current.srcObject = null;
+    setElevenLabsActive(false);
     setVoiceStatus("off");
-  }, [voiceProvider]);
+  }, []);
 
-  const startOpenAIVoice = async () => {
+  const startVoice = () => {
     setError("");
-    try {
-      setVoiceStatus("authorizing");
-      const secretResponse = await fetch(apiUrl("/v1/realtime/client-secret"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "X-CSRF-Token": csrf,
-          ...(projectSlug.trim() ? { "X-MPA-Project-Slug": projectSlug.trim() } : {}),
-        },
-      });
-      if (!secretResponse.ok) throw new Error(await responseError(secretResponse));
-      const secret = await secretResponse.json();
-
-      const pc = new RTCPeerConnection();
-      peerRef.current = pc;
-      pc.ontrack = (event) => {
-        if (audioRef.current) {
-          audioRef.current.srcObject = event.streams[0];
-          void audioRef.current.play().catch(() => undefined);
-        }
-      };
-      pc.onconnectionstatechange = () => {
-        setVoiceStatus(pc.connectionState);
-        if (pc.connectionState === "failed" || pc.connectionState === "closed") stopVoice();
-      };
-
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      streamRef.current = stream;
-      stream.getAudioTracks().forEach((track) => pc.addTrack(track, stream));
-
-      const channel = pc.createDataChannel("oai-events");
-      channelRef.current = channel;
-      channel.onopen = () => setVoiceStatus("connected");
-      channel.onmessage = (message) => {
-        try {
-          handleRealtimeEvent(JSON.parse(message.data));
-        } catch {
-          addTranscript("system", "Received an unreadable realtime event.");
-        }
-      };
-
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      await waitForIceGatheringComplete(pc);
-
-      const answerResponse = await fetch("https://api.openai.com/v1/realtime/calls", {
-        method: "POST",
-        headers: {
-          Authorization: "Bearer " + secret.client_secret,
-          "Content-Type": "application/sdp",
-        },
-        body: pc.localDescription?.sdp || offer.sdp,
-      });
-      if (!answerResponse.ok) throw new Error("Realtime connection failed: " + (await answerResponse.text()).slice(0, 300));
-      const answerSdp = await answerResponse.text();
-      await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
-      setVoiceStatus("connecting");
-    } catch (err) {
-      stopVoice();
-      setError(err instanceof Error ? err.message : "Unable to start live voice.");
-    }
-  };
-
-  const startElevenLabsVoice = async () => {
-    setError("");
-    setTranscript([]);
     setVoiceStatus("authorizing");
     setElevenLabsActive(true);
-  };
-
-  const startVoice = async () => {
-    if (voiceProvider === "elevenlabs") {
-      await startElevenLabsVoice();
-      return;
-    }
-    await startOpenAIVoice();
   };
 
   useEffect(() => {
@@ -1395,38 +1151,14 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
 
   useEffect(() => {
     if (authState !== "authenticated" || !sessionsLoaded || !selectedSessionId) return;
-    // Assistant deltas update `transcript` on every streamed token. Debounce so
-    // the session list is not copied, re-sorted and persisted per character.
-    const timer = window.setTimeout(() => {
-      const firstUserMessage = transcript.find((item) => item.role === "user")?.text;
-      const nextTranscript = transcript.slice(-100);
-      const nextRunHistory = runHistory.slice(0, 40);
-      setSessions((items) => {
-        const current = items.find((item) => item.id === selectedSessionId);
-        if (!current) return items;
-        const title = current.title === "New chat" && firstUserMessage
-          ? firstUserMessage.slice(0, 54)
-          : current.title;
-        return items
-          .map((item) => item.id === selectedSessionId
-            ? { ...item, title, project_slug: projectSlug, updated_at: new Date().toISOString(), transcript: nextTranscript, run_history: nextRunHistory }
-            : item)
-          .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
-      });
-    }, 500);
-    return () => window.clearTimeout(timer);
+    const currentTitle = sessions.find((item) => item.id === selectedSessionId)?.title || "New chat";
+    const firstUserMessage = transcript.find((item) => item.role === "user")?.text;
+    const title = currentTitle === "New chat" && firstUserMessage ? firstUserMessage.slice(0, 54) : currentTitle;
+    const updated = sessions.map((item) => item.id === selectedSessionId ? { ...item, title, project_slug: projectSlug, updated_at: new Date().toISOString(), transcript: transcript.slice(-100), run_history: runHistory.slice(0, 40) } : item).sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    setSessions(updated);
+    try { localStorage.setItem("mpa:owner:chat-sessions:v1", JSON.stringify(updated.slice(0, 80))); }
+    catch { setError("Browser storage is full; this chat may not persist after closing the tab."); }
   }, [authState, sessionsLoaded, selectedSessionId, projectSlug, transcript, runHistory]);
-
-  useEffect(() => {
-    if (authState !== "authenticated" || !sessionsLoaded) return;
-    // Persist separately and debounce again so rapid session mutations do not
-    // block the main thread with repeated JSON serialisation of full chats.
-    const timer = window.setTimeout(() => {
-      try { localStorage.setItem("mpa:owner:chat-sessions:v1", JSON.stringify(sessions.slice(0, 80))); }
-      catch { setError("Browser storage is full; this chat may not persist after closing the tab."); }
-    }, 800);
-    return () => window.clearTimeout(timer);
-  }, [authState, sessionsLoaded, sessions]);
 
   useEffect(() => {
     if (authState !== "authenticated" || !sessionsLoaded) return;
@@ -1564,7 +1296,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     if (authState !== "authenticated") return;
     const params = new URLSearchParams(window.location.search);
     const requestedPage = params.get("page");
-    const allowedPages = new Set(["chat", "runs", "activity", "review", "plans", "reasoning", "system", "models", "agents", "tools"]);
+    const allowedPages = new Set(["dashboard", "chat", "runs", "activity", "review", "plans", "reasoning", "system", "models", "agents", "tools"]);
     if (requestedPage && allowedPages.has(requestedPage)) {
       setActivePage(requestedPage as typeof activePage);
     }
@@ -1574,6 +1306,15 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
       void selectCodingTask(requestedTaskId);
     }
   }, [authState, selectCodingTask]);
+
+  if (showVoiceMiniApp) {
+    return (
+      <VoiceMiniApp
+        apiUrl={apiUrl}
+        onOpenFullDashboard={() => setShowVoiceMiniApp(false)}
+      />
+    );
+  }
 
   if (authState === "checking") {
     return <main className="center-screen"><div className="panel">Connecting to M_P_A…</div></main>;
@@ -1610,8 +1351,9 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
             <option value="">General chat</option>
             {projects.map((project) => <option key={project.slug} value={project.slug}>{project.name}</option>)}
           </select>
-          <button className="primary top-new-chat" onClick={() => createSession(projectSlug)}>+ New chat</button>
-          <button className="ghost" onClick={logout}>Sign out</button>
+          <button className="ghost" onClick={() => setShowVoiceMiniApp(true)} title="Open Voice Mini App"><Mic size={14} /> Voice UI</button>
+          <button className="primary top-new-chat" onClick={() => createSession(projectSlug)}><Plus size={14} /> New chat</button>
+          <button className="ghost" onClick={logout}><LogOut size={14} /> Sign out</button>
         </div>
       </header>
       <section className="chat-workspace">
@@ -1624,7 +1366,33 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
             {sessions.filter((session) => !projectSlug || session.project_slug === projectSlug).map((session) => <button key={session.id} className={"session-row " + (selectedSessionId === session.id ? "selected" : "")} onClick={() => selectSession(session)}><span className="session-icon">◌</span><span className="session-copy"><strong>{session.title || "New chat"}</strong><small>{session.project_slug || "General"} · {new Date(session.updated_at).toLocaleDateString()}</small></span></button>)}
             {sessions.filter((session) => !projectSlug || session.project_slug === projectSlug).length === 0 && <p className="sidebar-empty">No chats for this project yet.</p>}
           </div>
-          <div className="sidebar-tools"><span>WORKSPACE</span><div>{[["chat","Chat"],["runs","Coding tasks"],["activity","Activity"],["plans","Plans & To-do"],["review","Review & fix"],["reasoning","Execution trace"],["agents","Agents & Modes"],["models","Models"],["tools","Skills & Tools"],["system","System map"]].map(([key,label]) => <button key={key} className={activePage === key ? "active" : ""} onClick={() => setActivePage(key as typeof activePage)}>{label}</button>)}</div></div>
+          <div className="sidebar-tools">
+            <span>WORKSPACE</span>
+            <div>
+              {[
+                { key: "dashboard", label: "Dashboard", icon: <LayoutDashboard size={14} /> },
+                { key: "chat", label: "Chat", icon: <MessageSquare size={14} /> },
+                { key: "runs", label: "Coding tasks", icon: <Code2 size={14} /> },
+                { key: "activity", label: "Activity", icon: <Activity size={14} /> },
+                { key: "plans", label: "Plans & To-do", icon: <ListTodo size={14} /> },
+                { key: "review", label: "Review & fix", icon: <CheckCircle2 size={14} /> },
+                { key: "reasoning", label: "Execution trace", icon: <Terminal size={14} /> },
+                { key: "agents", label: "Agents & Modes", icon: <Bot size={14} /> },
+                { key: "models", label: "Settings / Models", icon: <Settings size={14} /> },
+                { key: "tools", label: "Skills & Tools", icon: <Wrench size={14} /> },
+                { key: "system", label: "System map", icon: <Network size={14} /> },
+              ].map((item) => (
+                <button
+                  key={item.key}
+                  className={activePage === item.key ? "active" : ""}
+                  onClick={() => setActivePage(item.key as typeof activePage)}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </div>
         </aside>
         <div className="main-column chat-main">
           <div className="section-heading chat-heading">
@@ -1633,52 +1401,16 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
               <h1>{sessions.find((session) => session.id === selectedSessionId)?.title || "How can I help?"}</h1>
               <p className="muted">{selectedMode === "chat" ? "Interactive Supervisor · ask a question or tell me what to do; I can use tools and delegate subagents." : "Full pipeline · research, plan, delegate subagents, implement code, test and review the selected project."}</p>
             </div>
-            {elevenLabsActive && voiceProvider === "elevenlabs" ? (
-              <Suspense fallback={null}>
-                <ElevenLabsVoice
-                  csrf={csrf}
-                  apiUrl={apiUrl}
-                  onStatusChange={setVoiceStatus}
-                  onError={(message) => {
-                    setError(message);
-                    setElevenLabsActive(false);
-                    setVoiceStatus("off");
-                  }}
-                  onStop={() => setElevenLabsActive(false)}
-                  onTranscript={(role, text, correctionOf) => {
-                    setTranscript((current) => {
-                      const next = [...current];
-                      if (correctionOf) {
-                        let index = -1;
-                        for (let cursor = next.length - 1; cursor >= 0; cursor -= 1) {
-                          const entry = next[cursor];
-                          if (entry.role === "assistant" && entry.text === correctionOf) {
-                            index = cursor;
-                            break;
-                          }
-                        }
-                        if (index >= 0) {
-                          next[index] = { role: "assistant", text };
-                          return next.slice(-300);
-                        }
-                      }
-                      next.push({ role, text });
-                      return next.slice(-300);
-                    });
-                  }}
-                />
-              </Suspense>
-            ) : null}
             <div className="live-control">
-              <select
-                aria-label="Voice provider"
-                value={voiceProvider}
-                disabled={!["off", "failed", "closed"].includes(voiceStatus)}
-                onChange={(event) => setVoiceProvider(event.target.value as "openai" | "elevenlabs")}
+              <button
+                className="chat-settings-button"
+                type="button"
+                aria-label="Open Settings and model providers"
+                title="Settings · Providers & Models"
+                onClick={() => { setActivePage("models"); void loadModelRoles(); }}
               >
-                <option value="openai">OpenAI Realtime</option>
-                <option value="elevenlabs" disabled={!systemStatus?.elevenlabs?.ready}>ElevenLabs Agent (standalone) {!systemStatus?.elevenlabs?.ready ? "(configure server)" : ""}</option>
-              </select>
+                <Settings size={14} aria-hidden="true" /> Settings
+              </button>
               {voiceStatus === "off" || voiceStatus === "failed" || voiceStatus === "closed"
                 ? <button className="voice-button" onClick={startVoice}>Start live voice</button>
                 : <button className="voice-button stop" onClick={stopVoice}>End voice</button>}
@@ -1686,17 +1418,166 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
             </div>
           </div>
 
+          <section className={"panel dashboard-panel " + (activePage === "dashboard" ? "" : "page-hidden")}>
+            <div className="dashboard-heading">
+              <div>
+                <p className="eyebrow">M_P_A CONTROL CENTER</p>
+                <h2>Operations dashboard</h2>
+                <p className="muted">Live overview of your agent, projects, durable tasks, model setup and recent execution activity.</p>
+              </div>
+              <button className="ghost icon-btn" type="button" onClick={() => { void refreshTaskBoard(); void loadModelRoles(); void loadAgentConfig(); void loadSkills(); }}>
+                <RefreshCw size={14} /> Refresh dashboard
+              </button>
+            </div>
+
+            <div className="dashboard-kpis">
+              <article className="dashboard-kpi">
+                <span><Activity size={13} /> Runtime</span>
+                <strong className={systemStatus?.overall === "healthy" ? "kpi-good" : systemStatus?.overall === "degraded" ? "kpi-warn" : ""}>{systemStatus?.overall || "checking"}</strong>
+                <small>{systemStatus?.checked_at ? "Checked " + new Date(systemStatus.checked_at).toLocaleTimeString() : "Waiting for service status"}</small>
+              </article>
+              <article className="dashboard-kpi">
+                <span><MessageSquare size={13} /> Active chat runs</span>
+                <strong>{activeSessionRuns.length}</strong>
+                <small>Live Hermes sessions</small>
+              </article>
+              <article className="dashboard-kpi">
+                <span><Code2 size={13} /> Open coding tasks</span>
+                <strong>{codingTasks.filter((task) => !["completed", "failed", "cancelled", "dispatch_failed"].includes(task.status)).length}</strong>
+                <small>DBOS / OpenHands work</small>
+              </article>
+              <article className="dashboard-kpi">
+                <span><ShieldAlert size={13} /> Failed tasks</span>
+                <strong className={codingTasks.some((task) => ["failed", "tests_failed", "dispatch_failed"].includes(task.status)) ? "kpi-bad" : ""}>{codingTasks.filter((task) => ["failed", "tests_failed", "dispatch_failed"].includes(task.status)).length}</strong>
+                <small>Require review</small>
+              </article>
+              <article className="dashboard-kpi">
+                <span><FolderGit2 size={13} /> Projects</span>
+                <strong>{projects.length}</strong>
+                <small>Registered workspaces</small>
+              </article>
+              <article className="dashboard-kpi">
+                <span><Sparkles size={13} /> Enabled skills</span>
+                <strong>{skills.filter((skill) => skill.enabled).length}</strong>
+                <small>Reusable agent capabilities</small>
+              </article>
+            </div>
+
+            <div className="dashboard-content-grid">
+              <section className="dashboard-card">
+                <div className="history-heading"><strong><LayoutDashboard size={14} /> Quick actions</strong><span className="muted small-text">Control your workspace</span></div>
+                <div className="dashboard-shortcuts">
+                  <button className="dashboard-shortcut" type="button" onClick={() => setShowVoiceMiniApp(true)}>
+                    <strong><Mic size={14} /> Voice Mini App</strong><small>Launch Egyptian Arabic live voice UI</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => { void refreshTaskBoard(); void loadModelRoles(); void loadAgentConfig(); void loadSkills(); }}>
+                    <strong><RefreshCw size={14} /> Probe System</strong><small>Refresh runtime, DBOS & MCP status</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => { setSelectedMode("chat"); setActivePage("chat"); }}>
+                    <strong><MessageSquare size={14} /> Open Chat</strong><small>Talk to the Supervisor in the workspace</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => { setSelectedMode("plan_execute"); setActivePage("chat"); }}>
+                    <strong><Bot size={14} /> Plan & Execute</strong><small>Research, implement, test and review</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => setActivePage("runs")}>
+                    <strong><Code2 size={14} /> Coding tasks</strong><small>Inspect durable tasks, artifacts and diffs</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => { setActivePage("models"); void loadModelRoles(); }}>
+                    <strong><Settings size={14} /> Providers & Models</strong><small>Configure the five model roles</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => { setActivePage("tools"); void loadSkills(); void loadIntegrationStatus(); }}>
+                    <strong><Wrench size={14} /> Skills & Tools</strong><small>Manage skills and connected integrations</small>
+                  </button>
+                  <button className="dashboard-shortcut" type="button" onClick={() => setActivePage("reasoning")}>
+                    <strong><Terminal size={14} /> Execution trace</strong><small>Plans, tool events and agent sub-tasks</small>
+                  </button>
+                </div>
+              </section>
+
+              <section className="dashboard-card">
+                <div className="history-heading"><strong><Cpu size={14} /> Service readiness</strong><button className="ghost" type="button" onClick={() => setActivePage("system")}>System map</button></div>
+                {systemStatus?.services ? (
+                  <div className="dashboard-service-list">
+                    {Object.entries(systemStatus.services).map(([name, state]) => (
+                      <div className="dashboard-service-row" key={name}>
+                        <span><i className={state === "ok" ? "service-ok" : state === "unavailable" ? "service-down" : "service-warn"} />{name}</span>
+                        <small>{state}</small>
+                      </div>
+                    ))}
+                  </div>
+                ) : <p className="empty-state compact">Service probes have not returned yet.</p>}
+                <div className="dashboard-runtime-meta">
+                  <span>Inference</span><strong>{systemStatus?.inference?.ready ? "Ready" : "Not ready"}</strong>
+                  <span>Provider / model</span><strong>{systemStatus?.inference?.provider || "—"}{systemStatus?.inference?.model ? " · " + systemStatus.inference.model : ""}</strong>
+                  <span>GitHub App</span><strong>{systemStatus?.github?.app_ready ? "Configured" : "Not configured"}</strong>
+                </div>
+              </section>
+
+              <section className="dashboard-card">
+                <div className="history-heading"><strong><Code2 size={14} /> Recent tasks ({taskBoard.length})</strong><button className="ghost" type="button" onClick={() => setActivePage("runs")}>All tasks</button></div>
+                <div className="dashboard-card-scroll">
+                  {taskBoard.slice((dashTaskPage - 1) * 5, dashTaskPage * 5).map((row) => (
+                    <button className="dashboard-task-row" type="button" key={row.id} onClick={() => { setActivePage("runs"); void focusTask(row); }}>
+                      <span className={"status-pill " + row.status}>{row.status.replaceAll("_", " ")}</span>
+                      <span><strong>{row.project_slug}</strong><small>{row.id.slice(0, 8)} · {new Date(row.created_at).toLocaleString()}</small></span>
+                    </button>
+                  ))}
+                  {taskBoard.length === 0 && <p className="empty-state compact">No durable tasks have been created yet.</p>}
+                </div>
+                {taskBoard.length > 5 && (
+                  <div className="dashboard-pagination">
+                    <button className="ghost" type="button" disabled={dashTaskPage <= 1} onClick={() => setDashTaskPage((p) => Math.max(1, p - 1))}><ChevronLeft size={14} /> Prev</button>
+                    <span>Page {dashTaskPage} of {Math.max(1, Math.ceil(taskBoard.length / 5))}</span>
+                    <button className="ghost" type="button" disabled={dashTaskPage >= Math.ceil(taskBoard.length / 5)} onClick={() => setDashTaskPage((p) => p + 1)}>Next <ChevronRight size={14} /></button>
+                  </div>
+                )}
+              </section>
+
+              <section className="dashboard-card">
+                <div className="history-heading"><strong><Activity size={14} /> Latest agent activity ({runEvents.length + taskEvents.length})</strong><button className="ghost" type="button" onClick={() => setActivePage("reasoning")}>Full trace</button></div>
+                <div className="dashboard-card-scroll">
+                  {[...runEvents, ...taskEvents].reverse().slice((dashActivityPage - 1) * 5, dashActivityPage * 5).map((event, index) => (
+                    <article className="dashboard-event-row" key={index}>
+                      <time>{event.time}</time><strong>{event.event}</strong><p>{event.data.slice(0, 260)}</p>
+                    </article>
+                  ))}
+                  {runEvents.length + taskEvents.length === 0 && <p className="empty-state compact">Agent plans, tool activity and verification events will appear here while work runs.</p>}
+                </div>
+                {runEvents.length + taskEvents.length > 5 && (
+                  <div className="dashboard-pagination">
+                    <button className="ghost" type="button" disabled={dashActivityPage <= 1} onClick={() => setDashActivityPage((p) => Math.max(1, p - 1))}><ChevronLeft size={14} /> Prev</button>
+                    <span>Page {dashActivityPage} of {Math.max(1, Math.ceil((runEvents.length + taskEvents.length) / 5))}</span>
+                    <button className="ghost" type="button" disabled={dashActivityPage >= Math.ceil((runEvents.length + taskEvents.length) / 5)} onClick={() => setDashActivityPage((p) => p + 1)}>Next <ChevronRight size={14} /></button>
+                  </div>
+                )}
+              </section>
+            </div>
+          </section>
+
           <div className={activePage === "system" ? "" : "page-hidden"}><ArchitectureMap status={systemStatus} /></div>
 
           <section className={"panel models-panel " + (activePage === "models" ? "" : "page-hidden")}>
             <div className="models-heading">
               <div>
-                <p className="eyebrow">PROVIDER & MODEL CONTROL</p>
-                <h2>You choose every model</h2>
-                <p className="muted">No model is preselected. Choose OpenRouter, Google Gemini or Hugging Face for each role, browse the live model catalog, save, then test actual tool calling. Inference may be billed by the selected provider.</p>
-<div className="provider-readiness"><span className={providerReadiness?.openrouter.configured ? "provider-ready" : "provider-missing"}>OpenRouter key {providerReadiness?.openrouter.configured ? "configured" : "not configured"}</span><span className={providerReadiness?.gemini.configured ? "provider-ready" : "provider-missing"}>Google key {providerReadiness?.gemini.configured ? "configured" : "not configured"}</span><span className={providerReadiness?.huggingface.configured ? "provider-ready" : "provider-missing"}>Hugging Face token {providerReadiness?.huggingface.configured ? "configured" : "not configured"}</span></div>
+                <p className="eyebrow"><Settings size={12} /> SETTINGS / PROVIDERS & MODELS</p>
+                <h2>Choose the provider and model for each role</h2>
+                <p className="muted">This is the model settings page. Select a provider per role, browse its live catalog or enter a model ID, press Save selection, then Test tool calling. No provider or model is preselected; inference may be billed by the selected provider.</p>
+                <div className="provider-readiness">
+                  <span className={providerReadiness?.openrouter.configured ? "provider-ready" : "provider-missing"}>
+                    {providerReadiness?.openrouter.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+                    OpenRouter key {providerReadiness?.openrouter.configured ? "configured" : "not configured"}
+                  </span>
+                  <span className={providerReadiness?.gemini.configured ? "provider-ready" : "provider-missing"}>
+                    {providerReadiness?.gemini.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+                    Google key {providerReadiness?.gemini.configured ? "configured" : "not configured"}
+                  </span>
+                  <span className={providerReadiness?.huggingface.configured ? "provider-ready" : "provider-missing"}>
+                    {providerReadiness?.huggingface.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+                    Hugging Face token {providerReadiness?.huggingface.configured ? "configured" : "not configured"}
+                  </span>
+                </div>
               </div>
-              <button className="ghost" type="button" onClick={() => void loadModelRoles()}>Refresh roles</button>
+              <button className="ghost" type="button" onClick={() => void loadModelRoles()}><RefreshCw size={14} /> Refresh roles</button>
             </div>
             {modelError && <p className="error">{modelError}</p>}
 
@@ -1705,23 +1586,88 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                 {modelRoles.map((role) => <option key={role.role} value={role.role}>{role.label}</option>)}
               </select>
               <input value={modelCatalogQuery} onChange={(event) => setModelCatalogQuery(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void searchModelCatalog(); } }} placeholder="Search model ID or name" />
-              <button className="primary" type="button" disabled={!modelRoles.find((item) => item.role === catalogTargetRole)?.provider} onClick={() => void searchModelCatalog()}>Search provider catalog</button>
+              <button className="primary" type="button" disabled={!modelRoles.find((item) => item.role === catalogTargetRole)?.provider} onClick={() => void searchModelCatalog()}><Search size={14} /> Search provider catalog</button>
+              <div className="model-tier-pills" role="group" aria-label="Filter models by tier">
+                {(["all", "free", "paid"] as const).map((tier) => (
+                  <button
+                    key={tier}
+                    type="button"
+                    className={modelTierFilter === tier ? "primary" : "ghost"}
+                    onClick={() => setModelTierFilter(tier)}
+                  >
+                    {tier === "all" ? "All Models" : tier === "free" ? "Free Only" : "Paid Only"}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="model-role-grid">
-              {modelRoles.map((role) => (
+              {modelRoles.map((role) => {
+                const isProviderOk = (prov: Exclude<ModelProvider, "">) => {
+                  if (prov === "huggingface") return false;
+                  return Boolean(providerReadiness?.[prov]?.configured);
+                };
+                const filteredPresets = MODEL_PRESETS.filter((p) => modelTierFilter === "all" || p.tier === modelTierFilter);
+                const freeWorking = filteredPresets.filter((p) => p.tier === "free" && !p.disabled && isProviderOk(p.provider));
+                const paidWorking = filteredPresets.filter((p) => p.tier === "paid" && !p.disabled && isProviderOk(p.provider));
+                const disabledPresets = filteredPresets.filter((p) => p.disabled || !isProviderOk(p.provider));
+
+                return (
                 <article className="model-role-card" key={role.role}>
                   <div className="model-role-card-head">
                     <div><span className="model-provider">MODEL ROLE · {role.role.toUpperCase()}</span><h3>{role.label}</h3></div>
                     <span className={"model-role-dot " + (role.configured ? "configured" : "unconfigured")}>{role.configured ? "●" : "○"}</span>
                   </div>
+                  <label htmlFor={"preset-" + role.role}>Quick Select (Free / Paid)</label>
+                  <select
+                    id={"preset-" + role.role}
+                    value={role.provider && role.model ? `${role.provider}::${role.model}` : ""}
+                    onChange={(event) => {
+                      const val = event.target.value;
+                      if (!val) return;
+                      const [prov, ...rest] = val.split("::");
+                      const modelId = rest.join("::");
+                      updateModelDraft(role.role, "provider", prov);
+                      updateModelDraft(role.role, "model", modelId);
+                    }}
+                  >
+                    <option value="">Choose from Free / Paid list…</option>
+                    {freeWorking.length > 0 && (
+                      <optgroup label="Free Models (Verified & Active)">
+                        {freeWorking.map((p) => (
+                          <option key={`${p.provider}::${p.id}`} value={`${p.provider}::${p.id}`}>{p.label}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {paidWorking.length > 0 && (
+                      <optgroup label="Paid Models (Credits Required)">
+                        {paidWorking.map((p) => (
+                          <option key={`${p.provider}::${p.id}`} value={`${p.provider}::${p.id}`}>{p.label}</option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {disabledPresets.length > 0 && (
+                      <optgroup label="Disabled (Unavailable / Exhausted)">
+                        {disabledPresets.map((p) => (
+                          <option key={`${p.provider}::${p.id}`} value={`${p.provider}::${p.id}`} disabled>
+                            {p.label}{!p.disabled && !isProviderOk(p.provider) ? " (Disabled · Key missing)" : ""}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
                   <label htmlFor={"provider-" + role.role}>Provider</label>
                   <select id={"provider-" + role.role} value={role.provider} onChange={(event) => updateModelDraft(role.role, "provider", event.target.value)}>
                     <option value="">Choose provider</option>
-                    <option value="openrouter">OpenRouter</option>
-                    <option value="gemini">Google Gemini</option>
-                    <option value="huggingface">Hugging Face Inference Providers</option>
-
+                    <option value="gemini" disabled={providerReadiness ? !providerReadiness.gemini.configured : false}>
+                      Google Gemini {providerReadiness && !providerReadiness.gemini.configured ? "(Disabled · Not configured)" : "(Free & Paid)"}
+                    </option>
+                    <option value="openrouter" disabled={providerReadiness ? !providerReadiness.openrouter.configured : false}>
+                      OpenRouter {providerReadiness && !providerReadiness.openrouter.configured ? "(Disabled · Not configured)" : "(Free & Paid)"}
+                    </option>
+                    <option value="huggingface" disabled>
+                      Hugging Face (Disabled · Credits exhausted 402)
+                    </option>
                   </select>
                   <label htmlFor={"model-" + role.role}>Model ID</label>
                   <input id={"model-" + role.role} value={role.model} onChange={(event) => updateModelDraft(role.role, "model", event.target.value)} spellCheck={false} autoComplete="off" placeholder={role.provider === "huggingface" ? "e.g. deepseek-ai/DeepSeek-V4.1-Flash" : role.provider === "gemini" ? "e.g. gemini-2.5-flash" : role.provider === "openrouter" ? "e.g. deepseek/deepseek-v4.1-flash" : "Choose provider first"} />
@@ -1738,13 +1684,14 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                     {role.role === "review" && "Independent reviewer after deterministic tests and before PR publication."}
                   </div>
                   <div className="model-role-actions">
-                    <button className="primary" type="button" disabled={modelBusyRole === role.role || !role.provider || !role.model.trim()} onClick={() => void saveModelRole(role.role)}>{modelBusyRole === role.role ? "Working…" : "Save selection"}</button>
-                    <button className="ghost" type="button" disabled={modelBusyRole === role.role || !role.configured} onClick={() => void testModelRole(role.role)}>Test tool calling</button>
+                    <button className="primary" type="button" disabled={modelBusyRole === role.role || !role.provider || !role.model.trim()} onClick={() => void saveModelRole(role.role)}><Save size={14} /> {modelBusyRole === role.role ? "Working…" : "Save selection"}</button>
+                    <button className="ghost" type="button" disabled={modelBusyRole === role.role || !role.configured} onClick={() => void testModelRole(role.role)}><Zap size={14} /> Test tool calling</button>
                   </div>
                   {modelTestResults[role.role] && <p className="model-test-result">{modelTestResults[role.role]}</p>}
                   <small className="model-updated">{role.configured ? "Configured · saved " + (role.updated_at ? new Date(role.updated_at).toLocaleString() : "") : "Not configured · select a provider and model"}</small>
                 </article>
-              ))}
+                );
+              })}
               {modelRoles.length === 0 && <p className="empty-state">Loading model roles…</p>}
             </div>
 
@@ -2120,8 +2067,20 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
           <section className="panel side-card">
             <p className="eyebrow">LIVE SESSION</p>
             <h2>{voiceStatus}</h2>
-            <p className="muted">Voice uses WebRTC and short-lived credentials. ElevenLabs Agent runs separately from Hermes and may incur usage charges; permanent provider credentials remain on the server.</p>
-            <audio ref={audioRef} autoPlay />
+            <p className="muted">Voice uses ElevenLabs WebRTC with a short-lived server-minted token. Permanent provider credentials remain on the server.</p>
+            {elevenLabsActive && (
+              <ElevenLabsVoice
+                csrf={csrf}
+                apiUrl={apiUrl}
+                onStatusChange={setVoiceStatus}
+                onError={setError}
+                onStop={() => {
+                  setElevenLabsActive(false);
+                  setVoiceStatus("off");
+                }}
+                onTranscript={(role, text) => addTranscript(role, text)}
+              />
+            )}
           </section>
           <section className="panel side-card">
             <p className="eyebrow">EXECUTION POLICY</p>

@@ -440,6 +440,9 @@ class OpenHandsClient:
             "Do not modify files outside the project workspace. Run the relevant tests and "
             "report the exact commands and results. Never claim a test passed unless it ran."
         )
+        runtime = (settings.openhands_conversation_runtime or "local").strip().lower()
+        if runtime not in {"local", "docker"}:
+            runtime = "local"
         body = {
             "workspace": {"working_dir": str(repo_path)},
             "agent_settings": {
@@ -447,9 +450,9 @@ class OpenHandsClient:
                 "agent": "CodeActAgent",
                 "llm": llm,
                 "tools": [
-                    {"name": "TerminalTool", "params": {"working_dir": "/workspace"}},
-                    {"name": "FileEditorTool", "params": {"working_dir": "/workspace"}},
-                    {"name": "TaskTrackerTool", "params": {}},
+                    {"name": "terminal", "params": {}},
+                    {"name": "file_editor", "params": {}},
+                    {"name": "task_tracker", "params": {}},
                 ],
             },
             "initial_message": {
@@ -458,7 +461,7 @@ class OpenHandsClient:
             },
             "worktree": True,
             "worktree_options": {"base": "ref", "ref": base_commit},
-            "conversation_runtime": "docker",
+            "conversation_runtime": runtime,
             "max_iterations": 80,
             "stuck_detection": True,
             "tags": {
@@ -493,29 +496,41 @@ class OpenHandsClient:
         )
         return str(result.get("response") or "")
 
+    async def workspace_path(self, conversation_id: str) -> str:
+        convo = await self.get_conversation(conversation_id)
+        workspace = convo.get("workspace")
+        if isinstance(workspace, dict):
+            working_dir = workspace.get("working_dir")
+            if isinstance(working_dir, str) and working_dir.strip():
+                return working_dir.strip()
+        return "/workspace"
+
     async def git_diff(self, conversation_id: str) -> dict[str, Any]:
+        workspace = await self.workspace_path(conversation_id)
         return await self.request(
             "GET",
             "/api/conversations/" + conversation_id + "/git/diff",
-            params={"path": "/workspace", "ref": "HEAD"},
+            params={"path": workspace, "ref": "HEAD"},
             timeout=180.0,
         )
 
     async def git_changes(self, conversation_id: str) -> list[Any]:
+        workspace = await self.workspace_path(conversation_id)
         result = await self.request(
             "GET",
             "/api/conversations/" + conversation_id + "/git/changes",
-            params={"path": "/workspace", "ref": "HEAD"},
+            params={"path": workspace, "ref": "HEAD"},
             timeout=180.0,
         )
         return result if isinstance(result, list) else []
 
     async def git_file_diff(self, conversation_id: str, path: str) -> dict[str, Any]:
+        workspace = await self.workspace_path(conversation_id)
         normalized = path.replace("\\", "/").lstrip("/")
         return await self.request(
             "GET",
             "/api/conversations/" + conversation_id + "/git/diff",
-            params={"path": "/workspace/" + normalized, "ref": "HEAD"},
+            params={"path": workspace.rstrip("/") + "/" + normalized, "ref": "HEAD"},
             timeout=180.0,
         )
 
