@@ -56,6 +56,8 @@ Do not add upstream clones as nested Git repositories or submodules. Do not copy
    docker compose --env-file .env -f infra/compose.yaml --profile assistant up -d --build
    ```
 
+   On a development machine, also pass `-f infra/compose.local.yaml`. The production Telegram bot allows only one inbound poller; the override leaves the token unset locally so the VPS Hermes gateway is the sole `getUpdates` consumer. Without it, both gateways fight over the session and Telegram replies stop.
+
 10. Open `http://localhost:8081`. The HTML5 UI includes an interactive SVG 2D system map, text chat, live WebRTC voice, streaming task/run events, and an authenticated 20-second system-health strip. The API is bound to loopback on `http://localhost:8080`.
 
 ## Research and crawling
