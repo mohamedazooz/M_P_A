@@ -16,3 +16,6 @@ Vite proxies /v1 and /healthz to the local Control Plane. The browser uses an Ht
 The Dockerfile builds static assets and serves them with Nginx. Nginx proxies /v1 to the private Control Plane and disables buffering for SSE run events. The web container is published only on loopback; terminate TLS at the host reverse proxy before exposing it publicly.
 
 Live voice requires HTTPS (localhost is also a secure context), microphone permission, and a configured server-side OPENAI_API_KEY.
+
+## Note
+This change was made via automated build/PR workflow.
