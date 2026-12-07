@@ -98,6 +98,58 @@ def format_alert(task: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def format_system_failure_alert(
+    status_payload: dict[str, Any] | None = None,
+    incidents: list[dict[str, Any]] | None = None,
+    control_plane_error: str | None = None,
+) -> str | None:
+    """Format a failure-only alert explaining where, why, and what caused the fault."""
+    lines: list[str] = []
+    if control_plane_error:
+        lines.extend([
+            "🚨 عطل في النظام — control_plane",
+            "المكان: control_plane (واجهة التحكم غير متاحة)",
+            f"السبب: {control_plane_error[:500]}",
+        ])
+        return "\n".join(lines)
+
+    payload = status_payload or {}
+    services = payload.get("services", {})
+    unhealthy = {name: val for name, val in sorted(services.items()) if val != "ok"}
+    inference = payload.get("inference", {})
+    inference_down = inference.get("ready") is False
+    unresolved = [inc for inc in (incidents or []) if not inc.get("resolved")]
+
+    if not unhealthy and not inference_down and not unresolved:
+        return None
+
+    lines.append("🚨 تنبيه عطل في M_P_A")
+    if unhealthy:
+        lines.append("")
+        lines.append("📍 الخدمات المتعطلة (فين):")
+        for name, val in unhealthy.items():
+            reason = "الخدمة لا تستجيب أو متوقفة" if val == "unavailable" else "الخدمة تعمل بشكل متدهور (degraded)"
+            lines.append(f"• {name}: {val} — {reason}")
+    if inference_down:
+        lines.append("")
+        lines.append(f"🧠 مشكلة في النموذج (inference): model={inference.get('model')}, ready=False")
+    if unresolved:
+        lines.append("")
+        lines.append("🔍 السبب والتفاصيل:")
+        for inc in unresolved[:5]:
+            title = str(inc.get("title", "عطل غير محدد"))
+            category = str(inc.get("category", "system"))
+            detail = str(inc.get("detail", "")).strip()
+            action = str(inc.get("action_taken", "")).strip()
+            lines.append(f"• [{category}] {title}")
+            if detail:
+                lines.append(f"  السبب: {detail[:400]}")
+            if action:
+                lines.append(f"  الإجراء المتخذ: {action[:200]}")
+
+    return "\n".join(lines)
+
+
 def task_deep_link(base_url: str, page: str = "runs", task_id: str | None = None) -> str:
     parts = urlsplit(base_url)
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
@@ -144,6 +196,7 @@ class TelegramDashboard:
         self.pinned_message_id: int | None = None
         self.web_ui_url = settings.web_ui_url or "http://127.0.0.1:8081"
         self.alerted_tasks: set[str] = set()
+        self.last_failure_signature: str | None = None
 
     def _auth_headers(self) -> dict[str, str]:
         return {"Authorization": "Bearer " + self.api_token}
@@ -184,39 +237,49 @@ class TelegramDashboard:
         })
 
     async def upsert_pinned_board(self, chat_id: int | str) -> None:
-        text, buttons, tasks = await self.render_board()
+        """Check system health and tasks; send Telegram alerts ONLY on failures."""
+        buttons = [[{"text": "🌐 افتح لوحة M_P_A", "url": self.web_ui_url}]]
+        try:
+            status_payload = await self._control_plane("GET", "/v1/system/status")
+            tasks = await self._control_plane("GET", "/v1/tasks?limit=30")
+            try:
+                incidents = await self._control_plane("GET", "/v1/system/incidents?limit=20")
+                if not isinstance(incidents, list):
+                    incidents = []
+            except (httpx.HTTPError, RuntimeError, ValueError):
+                incidents = []
+        except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+            sig = f"cp:{type(exc).__name__}:{str(exc)[:120]}"
+            if sig != self.last_failure_signature:
+                alert_text = format_system_failure_alert(control_plane_error=f"{type(exc).__name__}: {exc}")
+                if alert_text:
+                    with contextlib.suppress(httpx.HTTPError, RuntimeError):
+                        await self.send_alert(chat_id, alert_text, buttons)
+                        self.last_failure_signature = sig
+            return
+
         for task in tasks:
             task_id = str(task.get("id", ""))
             if is_alert_task(task) and task_id not in self.alerted_tasks:
                 self.alerted_tasks.add(task_id)
                 with contextlib.suppress(httpx.HTTPError, RuntimeError):
                     await self.send_alert(chat_id, format_alert(task), alert_buttons(task, self.web_ui_url, chat_id))
-        if self.pinned_chat_id == chat_id and self.pinned_message_id is not None:
-            try:
-                await self._telegram("editMessageText", {
-                    "chat_id": chat_id,
-                    "message_id": self.pinned_message_id,
-                    "text": text,
-                    "reply_markup": {"inline_keyboard": buttons},
-                    "disable_web_page_preview": True,
-                })
-                return
-            except (httpx.HTTPError, RuntimeError):
-                pass
-        sent = await self._telegram("sendMessage", {
-            "chat_id": chat_id,
-            "text": text,
-            "reply_markup": {"inline_keyboard": buttons},
-            "disable_web_page_preview": True,
-        })
-        self.pinned_chat_id = chat_id
-        self.pinned_message_id = sent["result"]["message_id"]
-        with contextlib.suppress(httpx.HTTPError, RuntimeError):
-            await self._telegram("pinChatMessage", {
-                "chat_id": chat_id,
-                "message_id": self.pinned_message_id,
-                "disable_notification": True,
-            })
+
+        services = status_payload.get("services", {})
+        unhealthy = tuple(sorted((k, v) for k, v in services.items() if v != "ok"))
+        inference_down = status_payload.get("inference", {}).get("ready") is False
+        unresolved = [inc for inc in incidents if not inc.get("resolved")]
+        if unhealthy or inference_down or unresolved:
+            inc_keys = tuple(str(inc.get("id") or inc.get("title") or "") for inc in unresolved[:5])
+            sig = f"sys:{unhealthy}|inf:{inference_down}|inc:{inc_keys}"
+            if sig != self.last_failure_signature:
+                alert_text = format_system_failure_alert(status_payload=status_payload, incidents=unresolved)
+                if alert_text:
+                    with contextlib.suppress(httpx.HTTPError, RuntimeError):
+                        await self.send_alert(chat_id, alert_text, buttons)
+                        self.last_failure_signature = sig
+        else:
+            self.last_failure_signature = None
 
     async def run(self) -> None:
         if not self.bot_token:

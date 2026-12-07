@@ -1,7 +1,9 @@
 from mpa_task_worker.telegram_dashboard import (
+    TelegramDashboard,
     alert_buttons,
     allowed_user_ids,
     format_alert,
+    format_system_failure_alert,
     format_system_status,
     format_task_board,
     is_alert_task,
@@ -88,3 +90,86 @@ def test_task_deep_link_preserves_existing_query():
     assert "theme=dark" in url
     assert "page=runs" in url
     assert "task_id=abc-123" in url
+
+
+def test_format_system_failure_alert_silent_when_healthy() -> None:
+    assert format_system_failure_alert(
+        status_payload={
+            "overall": "healthy",
+            "services": {"control_plane": "ok", "postgresql": "ok"},
+            "inference": {"model": None, "ready": True},
+        },
+        incidents=[{"id": "1", "title": "old", "resolved": True}],
+    ) is None
+
+
+def test_format_system_failure_alert_includes_where_and_cause() -> None:
+    text = format_system_failure_alert(
+        status_payload={
+            "overall": "degraded",
+            "services": {"control_plane": "ok", "openhands": "unavailable"},
+            "inference": {"model": "x", "ready": True},
+        },
+        incidents=[{
+            "id": "inc-1",
+            "category": "openhands",
+            "title": "Container exited",
+            "detail": "Out of memory",
+            "action_taken": "Restarted",
+            "resolved": False,
+        }],
+    )
+    assert text is not None
+    assert "openhands: unavailable" in text
+    assert "Container exited" in text
+    assert "Out of memory" in text
+
+
+def test_upsert_pinned_board_silent_when_healthy_and_alerts_once_on_fault(monkeypatch) -> None:
+    import asyncio
+
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token")
+    monkeypatch.setenv("TELEGRAM_HOME_CHANNEL", "12345")
+    monkeypatch.setenv("MPA_API_TOKEN", "api-token")
+    from mpa_task_worker.config import get_settings
+    get_settings.cache_clear()
+
+    dash = TelegramDashboard()
+    sent_messages: list[str] = []
+    state = {"healthy": True}
+
+    async def fake_cp(method: str, path: str):
+        if path == "/v1/system/status":
+            return {
+                "overall": "healthy" if state["healthy"] else "degraded",
+                "services": {
+                    "control_plane": "ok",
+                    "hermes": "ok" if state["healthy"] else "unavailable",
+                },
+                "inference": {"model": None, "ready": True},
+            }
+        if path.startswith("/v1/tasks"):
+            return []
+        if path.startswith("/v1/system/incidents"):
+            return []
+        return {}
+
+    async def fake_send_alert(chat_id, text, buttons):
+        sent_messages.append(text)
+
+    dash._control_plane = fake_cp  # type: ignore[method-assign]
+    dash.send_alert = fake_send_alert  # type: ignore[method-assign]
+
+    async def run_checks():
+        await dash.upsert_pinned_board(12345)
+        await dash.upsert_pinned_board(12345)
+        assert sent_messages == []
+
+        state["healthy"] = False
+        await dash.upsert_pinned_board(12345)
+        await dash.upsert_pinned_board(12345)
+        assert len(sent_messages) == 1
+        assert "hermes: unavailable" in sent_messages[0]
+
+    asyncio.run(run_checks())
+    get_settings.cache_clear()
