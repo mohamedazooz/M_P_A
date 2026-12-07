@@ -1,5 +1,7 @@
 import { ConversationProvider, useConversation } from "@elevenlabs/react";
 import { useEffect, useRef } from "react";
+import { createVoiceClientTools } from "./lib/voiceTools";
+import { getElevenLabsWorkletPaths } from "./elevenlabsWorklets";
 
 type TranscriptRole = "user" | "assistant";
 
@@ -25,7 +27,27 @@ function VoiceSession(props: Props) {
   const propsRef = useRef(props);
   propsRef.current = props;
 
+  const workletPaths = getElevenLabsWorkletPaths();
+  const callControlPlane = async (method: string, path: string, body?: unknown) => {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (method !== "GET" && propsRef.current.csrf) headers["X-CSRF-Token"] = propsRef.current.csrf;
+    const res = await fetch(propsRef.current.apiUrl(path), {
+      method,
+      credentials: "same-origin",
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(text || `HTTP ${res.status}`);
+    return text ? JSON.parse(text) : { ok: true };
+  };
+
+  const clientTools = createVoiceClientTools(callControlPlane);
+
   const conversation = useConversation({
+    clientTools,
+    workletPaths,
     onConnect: () => propsRef.current.onStatusChange("elevenlabs_connected"),
     onDisconnect: () => {
       propsRef.current.onStatusChange("off");
@@ -90,6 +112,7 @@ function VoiceSession(props: Props) {
         await conversationRef.current.startSession({
           conversationToken: payload.token,
           connectionType: "webrtc",
+          workletPaths,
         });
       } catch (error) {
         if (disposed) return;

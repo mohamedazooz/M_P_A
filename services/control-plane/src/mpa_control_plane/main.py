@@ -25,6 +25,7 @@ from .models import AgentModeSetting, AgentProfile, AgentSkill, ModelRoleSetting
 from .model_routes import router as model_router
 from .skill_routes import router as skill_router
 from .integration_routes import router as integration_router
+from .incidents import list_incidents, record_incident
 from .agent_routes import router as agent_router
 from .telegram_auth import validate_telegram_init_data
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
@@ -164,6 +165,10 @@ async def system_status(
         "mcp_bridge": bridge_status,
     }
     core_ready = all(value == "ok" for value in services.values())
+    elevenlabs_ready = bool(
+        settings.elevenlabs_api_key.get_secret_value().strip()
+        and settings.elevenlabs_agent_id.strip()
+    )
     return {
         "overall": "healthy" if core_ready and model_ready and github_ready else "degraded",
         "checked_at": datetime.now(timezone.utc).isoformat(),
@@ -175,14 +180,13 @@ async def system_status(
         },
         "github": {"app_ready": github_ready},
         "elevenlabs": {
-            "ready": bool(
-                settings.elevenlabs_api_key.get_secret_value().strip()
-                and settings.elevenlabs_agent_id.strip()
-            )
+            "ready": elevenlabs_ready,
+            "agent_id": settings.elevenlabs_agent_id.strip() or None,
         },
         "realtime": {
-            "ready": bool(settings.openai_api_key.get_secret_value()),
-            "model": settings.realtime_model,
+            "ready": elevenlabs_ready,
+            "provider": "elevenlabs",
+            "model": "elevenlabs-convai",
         },
         "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
         "integrations": {
@@ -192,7 +196,40 @@ async def system_status(
             "kaggle": bool(settings.kaggle_api_token.get_secret_value()),
             "n8n": bool(settings.n8n_mcp_server_url.strip() and settings.n8n_mcp_api_key.get_secret_value()),
         },
+        "incidents_count": len(list_incidents(limit=50)),
     }
+
+
+class IncidentCreateRequest(BaseModel):
+    category: str = Field(default="system", min_length=1, max_length=64)
+    severity: str = Field(default="warning", min_length=1, max_length=16)
+    title: str = Field(min_length=1, max_length=200)
+    detail: str = Field(default="", max_length=1000)
+    action_taken: str = Field(default="", max_length=300)
+    resolved: bool = False
+
+
+@app.get("/v1/system/incidents", tags=["system"])
+async def get_system_incidents(
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    return list_incidents(limit=limit)
+
+
+@app.post("/v1/system/incidents", tags=["system"])
+async def create_system_incident(
+    payload: IncidentCreateRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> dict[str, Any]:
+    return record_incident(
+        category=payload.category,
+        severity=payload.severity,
+        title=payload.title,
+        detail=payload.detail,
+        action_taken=payload.action_taken,
+        resolved=payload.resolved,
+    )
 
 
 @app.post("/v1/auth/telegram", tags=["auth"])

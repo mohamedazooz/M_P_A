@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     langsmith_project: str = Field(default="mpa", validation_alias="LANGSMITH_PROJECT")
     tracing_enabled: bool = Field(default=False, validation_alias="MPA_TRACING_ENABLED")
     tracing_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0, validation_alias="MPA_TRACING_SAMPLE_RATE")
-    realtime_model: str = Field(default="gpt-realtime-2.1", validation_alias="OPENAI_REALTIME_MODEL")
+    realtime_model: str = Field(default="gemini-2.0-flash-exp", validation_alias="GEMINI_REALTIME_MODEL")
     realtime_client_secret_ttl_seconds: int = Field(default=600, ge=60, le=3600)
     hermes_api_server_url: str = Field(default="http://127.0.0.1:8642", validation_alias="HERMES_API_SERVER_URL")
     hermes_api_server_key: SecretStr = Field(default=SecretStr(""), validation_alias="HERMES_API_SERVER_KEY")

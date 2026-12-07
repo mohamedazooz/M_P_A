@@ -1,0 +1,32 @@
+name: Deploy to VPS
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up SSH key
+        uses: shimataro/ssh-key@v3
+        with:
+          ssh_private_key: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+
+      - name: Deploy to VPS
+        run: |
+          ssh -o StrictHostKeyChecking=no machsol@102.206.132.212 '
+            cd /opt/mpa/M_P_A
+            git pull origin main
+            docker compose --env-file .env -f infra/compose.yaml --profile assistant up -d
+            docker ps --format "{{.Names}}\t{{.Status}}"
+          '
+
+      - name: Verify deployment
+        run: |
+          ssh -o StrictHostKeyChecking=no machsol@102.206.132.212 '
+            curl -s http://127.0.0.1:18080/v1/system/status
+          '

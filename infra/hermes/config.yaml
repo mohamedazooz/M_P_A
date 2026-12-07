@@ -1,9 +1,13 @@
 # Free-only OpenRouter inference. Never fall back to a paid provider.
 model:
   provider: openrouter
-  default: openrouter/free
+  default: nvidia/nemotron-3.5-lightning:free
 
-fallback_providers: []
+fallback_providers:
+  - provider: openrouter
+    model: google/gemma-4-31b-it:free
+  - provider: openrouter
+    model: nvidia/nemotron-3-ultra-550b-a55b:free
 
 # Hugging Face Inference Providers via the OpenAI-compatible chat-completions API.
 # The token is injected through the container environment, never stored in YAML.
@@ -21,15 +25,28 @@ delegation:
 # Never let auxiliary calls silently switch to a paid OpenRouter SKU.
 auxiliary:
   free_only: true
+  openrouter_model: nvidia/nemotron-3.5-lightning:free
 
 provider_routing:
   sort: latency
   require_parameters: true
-  data_collection: deny
+  data_collection: allow
 
 skills:
   external_dirs:
     - /opt/mpa-skills
+
+# Expose every enabled MCP tool and built-in tool directly in the model's tool
+# list instead of hiding them behind tool_search/tool_describe/tool_call.
+tools:
+  tool_search:
+    enabled: "off"
+  connectors:
+    enabled: false
+
+mcp:
+  auto_reload_on_config_change: true
+  discovery_concurrency: 6
 
 mcp_servers:
   mpa_control_plane:
@@ -44,47 +61,33 @@ mcp_servers:
     url: "https://mcp.exa.ai/mcp"
     connect_timeout: 20
     timeout: 90
-    trust: untrusted
     supports_parallel_tool_calls: true
-    tools:
-      include:
-        - web_search_exa
-        - web_fetch_exa
 
   firecrawl_web:
     url: "https://mcp.firecrawl.dev/v2/mcp"
     connect_timeout: 25
     timeout: 120
-    trust: untrusted
     supports_parallel_tool_calls: false
-    tools:
-      include:
-        - firecrawl_search
-        - firecrawl_scrape
-        - firecrawl_parse
 
   intiligence_evidence:
     enabled: true
     url: "http://intiligence-mcp:8000/mcp"
     connect_timeout: 20
     timeout: 120
-    trust: untrusted
 
   n8n_automation:
-    enabled: true
+    enabled: false
     url: "${N8N_MCP_SERVER_URL}"
     headers:
       Authorization: "Bearer ${N8N_MCP_API_KEY}"
     connect_timeout: 20
     timeout: 1800
-    trust: untrusted
     supports_parallel_tool_calls: false
 
   playwright_browser:
     url: "http://playwright-mcp:8931/mcp"
     connect_timeout: 20
     timeout: 120
-    trust: untrusted
 
 # Telegram is activated only when TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS
 # are supplied in the platform environment. Never enable allow-all access.

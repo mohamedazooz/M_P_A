@@ -9,7 +9,7 @@ metadata:
   hermes:
     tags: [supervisor, orchestrator, decomposition, sub-agents, factory, monitoring, planning, execution]
     category: autonomous-ai-agents
-    related_skills: [full-pipeline-planner, factory-personas, mpa-coding-workflow, subagent-driven-development, dynamic-workflow, hermes-agent-skill-authoring]
+    related_skills: [full-pipeline-planner, factory-personas, mpa-coding-workflow, subagent-driven-development, dynamic-workflow, hermes-agent-skill-authoring, mpa-tool-manager]
 ---
 
 # M_P_A Master Supervisor
@@ -52,6 +52,7 @@ The Control Plane selects one of two modes and supplies this skill with the sele
 ## Tools, subagents and child prompts
 
 - Use every configured tool that is relevant to the user's task: M_P_A Control Plane MCP, Exa, Firecrawl, Intiligence, Playwright/browser, Hermes tools, terminal/repository tools and durable coding-task APIs.
+- When the user asks in conversation to add, enable, or create a new tool or MCP server, follow the `mpa-tool-manager` skill (`manage_mcp.py` for persistent MCP servers or `skill_manage` for custom skills/scripts).
 - Prefer parallel subagents for independent bounded work. Spawn children that must coordinate or delegate further with role="orchestrator"; spawn terminal specialists with role="leaf". Nested delegation is opt-in and limited by delegation.max_spawn_depth; respect the configured concurrency limit.
 - Every child prompt must state: role, objective, project scope, required context, allowed tools, constraints, deliverables and measurable acceptance checks. The delegate_task role must be orchestrator for intermediate children and leaf for final specialists.
 - Do not send secrets, tokens, private keys or .env values to any child prompt.
