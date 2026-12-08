@@ -290,14 +290,14 @@ services:
             && uv sync --frozen --package openhands-agent-server --no-dev
         ENV HOME=/opt/openhands
         EXPOSE 8000
-        CMD ["uv", "run", "--frozen", "--package", "openhands-agent-server", "agent-server", "--host", "0.0.0.0", "--port", "8000"]
+        CMD ["/opt/openhands/.venv/bin/agent-server", "--host", "0.0.0.0", "--port", "8000"]
     container_name: mpa-openhands-server
     profiles: ["assistant"]
     restart: unless-stopped
     environment:
       SESSION_API_KEY: ${OPENHANDS_AGENT_SERVER_KEY:?Set OPENHANDS_AGENT_SERVER_KEY in .env}
       OH_SECRET_KEY: ${OPENHANDS_SECRET_KEY:?Set OPENHANDS_SECRET_KEY in .env}
-      OH_CONVERSATION_RUNTIME: ${OPENHANDS_CONVERSATION_RUNTIME:-local}
+      OH_CONVERSATION_RUNTIME: ${OPENHANDS_CONVERSATION_RUNTIME:-docker}
       OH_CONVERSATION_CONTAINER_MEMORY: ${OPENHANDS_CONTAINER_MEMORY:-768m}
       OH_CONVERSATION_CONTAINER_CPUS: ${OPENHANDS_CONTAINER_CPUS:-0.5}
       OH_CONVERSATION_CONTAINER_PIDS_LIMIT: ${OPENHANDS_CONTAINER_PIDS_LIMIT:-256}
@@ -315,6 +315,12 @@ services:
       - no-new-privileges:true
     cpus: 0.50
     mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=3)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   task-worker:
     build:
