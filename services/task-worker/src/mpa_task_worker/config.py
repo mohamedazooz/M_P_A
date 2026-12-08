@@ -36,11 +36,12 @@ class Settings(BaseSettings):
     openhands_llm_base_url: str = Field(
         default="", validation_alias="OPENHANDS_LLM_BASE_URL"
     )
-    # "local" runs the conversation in the agent-server container instead of
-    # starting a nested container that requires Docker host access from inside
-    # a bridge network. "docker" starts a nested container per task.
+    # "docker" (default, ADR 0003) starts an isolated nested container per
+    # task via the Docker socket mounted into the agent server. "local" runs
+    # the conversation inside the agent-server container itself — dev-only
+    # fallback with no per-task isolation.
     openhands_conversation_runtime: str = Field(
-        default="local", validation_alias="OPENHANDS_CONVERSATION_RUNTIME"
+        default="docker", validation_alias="OPENHANDS_CONVERSATION_RUNTIME"
     )
     github_app_id: str = Field(default="", validation_alias="GITHUB_APP_ID")
     github_app_client_id: str = Field(default="", validation_alias="GITHUB_APP_CLIENT_ID")

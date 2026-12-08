@@ -168,7 +168,11 @@ def test_hf_sync_rejects_path_traversal_and_absolute_paths(
             "hf://buckets/owner/bucket/experiment",
         ))
 
-    with pytest.raises(ValueError, match="safe, project-relative"):
+    # POSIX absolute paths hit the first guard; on Windows "/etc/passwd" is
+    # drive-relative and is rejected by the escape guard instead.
+    with pytest.raises(
+        ValueError, match="safe, project-relative|Path escapes the selected project"
+    ):
         asyncio.run(kaggle_hf.hf_sync_project_path(
             "sample-project",
             "/etc/passwd",

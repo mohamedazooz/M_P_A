@@ -440,9 +440,9 @@ class OpenHandsClient:
             "Do not modify files outside the project workspace. Run the relevant tests and "
             "report the exact commands and results. Never claim a test passed unless it ran."
         )
-        runtime = (settings.openhands_conversation_runtime or "local").strip().lower()
+        runtime = (settings.openhands_conversation_runtime or "docker").strip().lower()
         if runtime not in {"local", "docker"}:
-            runtime = "local"
+            runtime = "docker"
         body = {
             "workspace": {"working_dir": str(repo_path)},
             "agent_settings": {
