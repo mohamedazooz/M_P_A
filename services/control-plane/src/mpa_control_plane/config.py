@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     kaggle_api_token: SecretStr = Field(default=SecretStr(""), validation_alias="KAGGLE_API_TOKEN")
     telegram_bot_token: SecretStr = Field(default=SecretStr(""), validation_alias="TELEGRAM_BOT_TOKEN")
     telegram_allowed_users: str = Field(default="", validation_alias="TELEGRAM_ALLOWED_USERS")
+    telegram_home_channel: str = Field(default="", validation_alias="TELEGRAM_HOME_CHANNEL")
     openai_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="OPENAI_API_KEY")
     elevenlabs_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="ELEVENLABS_API_KEY")
     elevenlabs_agent_id: str = Field(default="", validation_alias="ELEVENLABS_AGENT_ID")
@@ -47,6 +48,7 @@ class Settings(BaseSettings):
     mcp_bridge_url: str = Field(default="http://mcp-bridge:8092", validation_alias="MPA_MCP_BRIDGE_URL")
     openhands_agent_server_url: str = Field(default="http://openhands:8000", validation_alias="OPENHANDS_AGENT_SERVER_URL")
     artifacts_root: Path = Path("/workspace/artifacts")
+    env_file: Path = Field(default=Path("/workspace/.env"), validation_alias="MPA_ENV_FILE")
 
 
 @lru_cache

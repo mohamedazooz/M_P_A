@@ -211,5 +211,72 @@ export function createVoiceClientTools(
       log("get_agents_config", "Checking agent profiles & orchestration modes...");
       return JSON.stringify(await callControlPlane("GET", "/v1/agents/config"));
     },
+    list_env: async () => {
+      log("list_env", "Reading server .env configuration (secrets masked)...");
+      return JSON.stringify(await callControlPlane("GET", "/v1/system/env"));
+    },
+    update_env: async (params: { key: string; value: string }) => {
+      log("update_env", `Updating .env key ${params.key}...`);
+      return JSON.stringify(
+        await callControlPlane("PUT", "/v1/system/env", {
+          key: params.key,
+          value: params.value,
+        }),
+      );
+    },
+    send_telegram_message: async (params: { text: string; chat_id?: string }) => {
+      log("send_telegram_message", "Sending Telegram message...");
+      return JSON.stringify(
+        await callControlPlane("POST", "/v1/telegram/send", {
+          text: params.text,
+          chat_id: params.chat_id || null,
+        }),
+      );
+    },
+    control_plane_api: async (params: {
+      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      path: string;
+      body_json?: string;
+    }) => {
+      const path = (params.path || "").trim();
+      if (!path.startsWith("/v1/")) {
+        return JSON.stringify({ error: "API path must start with /v1/" });
+      }
+      let parsedBody: unknown = undefined;
+      if (params.body_json && params.body_json.trim()) {
+        try {
+          parsedBody = JSON.parse(params.body_json);
+        } catch {
+          return JSON.stringify({ error: "Invalid JSON in body_json" });
+        }
+      }
+      log("control_plane_api", `${params.method} ${path}`);
+      return JSON.stringify(await callControlPlane(params.method, path, parsedBody));
+    },
+    server_command: async (params: { command_or_task: string }) => {
+      log("server_command", `Running server task via Hermes: ${params.command_or_task}`);
+      const data = await callControlPlane("POST", "/v1/hermes/runs", {
+        input: `Execute on the VPS server and report exact output:\n${params.command_or_task}`,
+        project_slug: null,
+        mode: "chat",
+        idempotency_key:
+          typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+      });
+      if (data?.run_id) {
+        for (let i = 0; i < 16; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          const runState = await callControlPlane(
+            "GET",
+            `/v1/hermes/runs/${encodeURIComponent(data.run_id)}`,
+          );
+          if (["completed", "failed", "cancelled"].includes(runState?.status)) {
+            return JSON.stringify(runState);
+          }
+        }
+      }
+      return JSON.stringify(data);
+    },
   };
 }

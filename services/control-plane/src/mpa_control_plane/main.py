@@ -1,4 +1,5 @@
 import asyncio
+import os
 from contextlib import asynccontextmanager
 import re
 import secrets
@@ -271,6 +272,149 @@ async def create_system_incident(
         action_taken=payload.action_taken,
         resolved=payload.resolved,
     )
+
+
+_ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,80}$")
+_SECRET_KEY_MARKERS = ("KEY", "TOKEN", "SECRET", "PASSWORD", "HASH", "DSN", "DATABASE_URL")
+
+
+def _mask_env_value(key: str, value: str) -> tuple[bool, str]:
+    is_secret = any(marker in key for marker in _SECRET_KEY_MARKERS)
+    if not value:
+        return is_secret, ""
+    if not is_secret:
+        return False, value
+    if len(value) <= 8:
+        return True, "*" * len(value)
+    return True, f"{value[:4]}...{value[-4:]}"
+
+
+class EnvUpdateRequest(BaseModel):
+    key: str = Field(min_length=2, max_length=81)
+    value: str = Field(default="", max_length=4000)
+
+
+class TelegramSendRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+    chat_id: str | int | None = None
+
+
+@app.get("/v1/system/env", tags=["system"])
+async def get_system_env(
+    _identity: Annotated[str, Depends(require_authenticated_read)],
+) -> dict[str, Any]:
+    """List configured keys from the server .env file with secrets masked."""
+    settings = get_settings()
+    env_path = settings.env_file
+    if not env_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Env file not found: {env_path}")
+    entries: list[dict[str, Any]] = []
+    for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and ((val[0] == val[-1] == "'") or (val[0] == val[-1] == '"')):
+            val = val[1:-1]
+        is_secret, masked = _mask_env_value(key, val)
+        entries.append({
+            "key": key,
+            "value": masked,
+            "is_secret": is_secret,
+            "is_set": bool(val),
+        })
+    return {"env_file": str(env_path), "count": len(entries), "entries": entries}
+
+
+@app.put("/v1/system/env", tags=["system"])
+async def update_system_env(
+    payload: EnvUpdateRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> dict[str, Any]:
+    """Update or add a KEY=VALUE entry in the server .env file and refresh settings."""
+    key = payload.key.strip()
+    if not _ENV_KEY_RE.match(key):
+        raise HTTPException(status_code=400, detail="Invalid env key format; use UPPER_SNAKE_CASE.")
+    if "\n" in payload.value or "\r" in payload.value:
+        raise HTTPException(status_code=400, detail="Env value must be single-line.")
+    settings = get_settings()
+    env_path = settings.env_file
+    if not env_path.is_file():
+        raise HTTPException(status_code=404, detail=f"Env file not found: {env_path}")
+
+    lines = env_path.read_text(encoding="utf-8").splitlines()
+    updated = False
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            existing_key = stripped.split("=", 1)[0].strip()
+            if existing_key == key:
+                new_lines.append(f"{key}={payload.value}")
+                updated = True
+                continue
+        new_lines.append(line)
+    if not updated:
+        new_lines.append(f"{key}={payload.value}")
+
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    os.environ[key] = payload.value
+    get_settings.cache_clear()
+    is_secret, masked = _mask_env_value(key, payload.value)
+    return {
+        "updated": True,
+        "key": key,
+        "value": masked,
+        "is_secret": is_secret,
+        "note": "Control-plane settings refreshed; restart dependent Docker services if they read env only at boot.",
+    }
+
+
+@app.post("/v1/telegram/send", tags=["telegram"])
+async def send_telegram_message(
+    payload: TelegramSendRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> dict[str, Any]:
+    """Send an outbound Telegram message using the configured M_P_A bot."""
+    settings = get_settings()
+    bot_token = settings.telegram_bot_token.get_secret_value().strip()
+    if not bot_token:
+        raise HTTPException(status_code=503, detail="TELEGRAM_BOT_TOKEN is not configured.")
+    target_chat: str | int | None = payload.chat_id
+    if target_chat is None or str(target_chat).strip() == "":
+        home = settings.telegram_home_channel.strip()
+        if home:
+            target_chat = int(home) if home.lstrip("-").isdigit() else home
+        else:
+            allowed = [x.strip() for x in settings.telegram_allowed_users.split(",") if x.strip().lstrip("-").isdigit()]
+            if len(allowed) == 1:
+                target_chat = int(allowed[0])
+    if target_chat is None or str(target_chat).strip() == "":
+        raise HTTPException(status_code=400, detail="No target chat_id or TELEGRAM_HOME_CHANNEL configured.")
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                json={
+                    "chat_id": target_chat,
+                    "text": payload.text,
+                    "disable_web_page_preview": True,
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"Telegram API error: {exc}") from exc
+
+    if not resp.is_success:
+        raise HTTPException(status_code=502, detail=f"Telegram API rejected message: {resp.text[:300]}")
+    body = resp.json()
+    return {
+        "ok": bool(body.get("ok")),
+        "chat_id": target_chat,
+        "message_id": body.get("result", {}).get("message_id"),
+    }
 
 
 @app.post("/v1/auth/telegram", tags=["auth"])

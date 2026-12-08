@@ -163,6 +163,8 @@ services:
       N8N_MCP_API_KEY: ${N8N_MCP_API_KEY:-}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      MPA_ENV_FILE: "/workspace/.env"
       OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVENLABS_WEBHOOK_SECRET: ${ELEVENLABS_WEBHOOK_SECRET:-}
@@ -183,6 +185,7 @@ services:
         condition: service_healthy
     volumes:
       - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts:ro
+      - ../.env:/workspace/.env
     ports:
       - "127.0.0.1:${MPA_CONTROL_PLANE_HOST_PORT:-18080}:8080"
     healthcheck:
@@ -247,6 +250,8 @@ services:
       OPENROUTER_BASE_URL: ${OPENROUTER_BASE_URL:-https://openrouter.ai/api/v1}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      MPA_ENV_FILE: "/workspace/.env"
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
@@ -392,6 +397,8 @@ services:
       MPA_CONTROL_PLANE_URL: "http://control-plane:8080"
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
+      MPA_ENV_FILE: "/workspace/.env"
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS: ${MPA_TELEGRAM_DASHBOARD_REFRESH_SECONDS:-30}
       MPA_WEB_UI_URL: ${MPA_WEB_UI_URL:-}
