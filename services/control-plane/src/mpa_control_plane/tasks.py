@@ -68,6 +68,18 @@ async def _dispatch_task(task: Task, project: Project, session: AsyncSession) ->
     payload["llm_model"] = coding_role.model
     payload["reasoning_effort"] = coding_role.reasoning_effort
     payload["llm_provider"] = coding_role.provider
+    if coding_role.provider == "openrouter" and coding_role.model.endswith(":free"):
+        session.add(
+            TaskEvent(
+                task_id=task.id,
+                event_type="task.rate_limit_risk",
+                payload={
+                    "provider": coding_role.provider,
+                    "model": coding_role.model,
+                    "message": "The Coding role uses a free-tier OpenRouter model; expect provider rate limits and degraded quality under load.",
+                },
+            )
+        )
     try:
         await start_task_job(payload, task.workflow_id)
         task.status = "queued"

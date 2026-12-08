@@ -190,3 +190,90 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch, tmp_path) 
     finally:
         app.dependency_overrides.pop(get_db_session, None)
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_free_tier_openrouter_coding_model_records_rate_limit_risk(monkeypatch, tmp_path) -> None:
+    engine = create_async_engine(
+        "sqlite+aiosqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    async with engine.begin() as connection:
+        await connection.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, expire_on_commit=False)
+
+    async def override_db():
+        async with session_factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override_db
+    monkeypatch.setattr(
+        auth,
+        "get_settings",
+        lambda: SimpleNamespace(api_token=SecretStr("test-service-token")),
+    )
+    monkeypatch.setattr(
+        tasks,
+        "get_settings",
+        lambda: SimpleNamespace(
+            artifacts_root=tmp_path,
+            openrouter_api_key=SecretStr("synthetic-openrouter-key"),
+        ),
+    )
+
+    async def fake_start_job(payload: dict, workflow_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(tasks, "start_task_job", fake_start_job)
+    headers = {"Authorization": "Bearer test-service-token"}
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="http://test",
+        ) as client:
+            project_response = await client.post(
+                "/v1/projects",
+                headers=headers,
+                json={
+                    "slug": "free-model-project",
+                    "name": "Free Model Project",
+                    "repository_url": "https://github.com/example/free-model-project.git",
+                    "default_branch": "main",
+                },
+            )
+            assert project_response.status_code == 201
+
+            configured_role = await client.put(
+                "/v1/models/roles/coding",
+                headers=headers,
+                json={
+                    "provider": "openrouter",
+                    "model": "nvidia/nemotron-3.5-lightning:free",
+                    "reasoning_effort": "medium",
+                },
+            )
+            assert configured_role.status_code == 200
+
+            created = await client.post(
+                "/v1/tasks",
+                headers={**headers, "Idempotency-Key": "free-model-task-0001"},
+                json={
+                    "project_slug": "free-model-project",
+                    "prompt": "Run a tiny deterministic check.",
+                    "task_type": "coding",
+                },
+            )
+            assert created.status_code == 202
+
+            events = await client.get(
+                "/v1/tasks/" + created.json()["id"] + "/events/recent",
+                headers=headers,
+            )
+            assert events.status_code == 200
+            event_types = [item["event_type"] for item in events.json()]
+            assert "task.rate_limit_risk" in event_types
+    finally:
+        app.dependency_overrides.pop(get_db_session, None)
+        await engine.dispose()

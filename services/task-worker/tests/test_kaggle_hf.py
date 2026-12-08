@@ -154,3 +154,30 @@ def test_hf_bucket_sync_defaults_to_dry_run_and_never_deletes(
     assert "--dry-run" in captured["args"]
     assert "--delete" not in captured["args"]
     assert captured["executable"] == "hf"
+
+
+def test_hf_sync_rejects_path_traversal_and_absolute_paths(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _configure(monkeypatch, tmp_path)
+
+    with pytest.raises(ValueError, match="safe, project-relative"):
+        asyncio.run(kaggle_hf.hf_sync_project_path(
+            "sample-project",
+            "../outside-secret",
+            "hf://buckets/owner/bucket/experiment",
+        ))
+
+    with pytest.raises(ValueError, match="safe, project-relative"):
+        asyncio.run(kaggle_hf.hf_sync_project_path(
+            "sample-project",
+            "/etc/passwd",
+            "hf://buckets/owner/bucket/experiment",
+        ))
+
+    with pytest.raises(ValueError, match="Invalid project slug"):
+        asyncio.run(kaggle_hf.hf_sync_project_path(
+            "../other-project",
+            "artifacts",
+            "hf://buckets/owner/bucket/experiment",
+        ))

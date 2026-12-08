@@ -104,6 +104,14 @@ docker compose -f compose.yaml --env-file ../.env ps
 
 Hermes, Control Plane, DBOS/task worker, PostgreSQL, MCP bridge, OpenHands, web UI and outbound notifier should remain running with restart policies and health checks. The Mini App is served at the existing /agents/ route; its Telegram menu button must be set to that exact HTTPS URL after health checks pass.
 
+The `evidence` profile is intentionally NOT part of the automated deploy: the `intiligence-mcp` service builds from an external checkout (`/opt/mpa/intiligence-mcp`) that the release archive does not contain. To run it, clone that repository next to this checkout and start it manually:
+
+```bash
+git clone <intiligence-mcp-repository-url> /opt/mpa/intiligence-mcp
+cd /opt/mpa/M_P_A/infra
+docker compose -f compose.yaml --env-file ../.env --profile evidence up -d --build intiligence-mcp
+```
+
 ## 7. Verify end to end
 
 ```bash

@@ -1,5 +1,8 @@
+import hashlib
 import re
 import secrets
+import time
+from collections import defaultdict, deque
 from typing import Any
 from urllib.parse import quote, urlencode
 from uuid import UUID, uuid4
@@ -532,4 +535,63 @@ class BearerAuthMiddleware:
         await self.app(scope, receive, send)
 
 
-app = BearerAuthMiddleware(mcp.streamable_http_app())
+class RateLimitMiddleware:
+    def __init__(
+        self,
+        app: Any,
+        *,
+        limit: int | None = None,
+        window_seconds: float = 60.0,
+        clock: Any = time.monotonic,
+    ) -> None:
+        self.app = app
+        self.window_seconds = window_seconds
+        self.clock = clock
+        self.limit = limit
+        self._hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def _client_key(self, scope: dict[str, Any]) -> str:
+        headers = dict(scope.get("headers", []))
+        authorization = headers.get(b"authorization", b"").decode("latin-1")
+        if authorization:
+            digest = hashlib.sha256(authorization.encode("latin-1")).hexdigest()[:16]
+            return "bearer:" + digest
+        client = scope.get("client") or ("unknown", 0)
+        return "ip:" + str(client[0])
+
+    async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        if scope.get("path") == "/healthz":
+            await self.app(scope, receive, send)
+            return
+        limit = self.limit
+        if limit is None:
+            limit = get_settings().rate_limit_per_minute
+        key = self._client_key(scope)
+        now = float(self.clock())
+        hits = self._hits[key]
+        while hits and now - hits[0] >= self.window_seconds:
+            hits.popleft()
+        if len(hits) >= limit:
+            retry_after = max(1, int(self.window_seconds - (now - hits[0])))
+            body = b'{"detail":"Rate limit exceeded"}'
+            await send(
+                {
+                    "type": "http.response.start",
+                    "status": 429,
+                    "headers": [
+                        (b"content-type", b"application/json"),
+                        (b"content-length", str(len(body)).encode()),
+                        (b"retry-after", str(retry_after).encode()),
+                    ],
+                }
+            )
+            await send({"type": "http.response.body", "body": body})
+            return
+        hits.append(now)
+        await self.app(scope, receive, send)
+
+
+app = BearerAuthMiddleware(RateLimitMiddleware(mcp.streamable_http_app()))
