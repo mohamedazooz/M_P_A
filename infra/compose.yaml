@@ -27,6 +27,11 @@ services:
     cpus: 0.10
     mem_limit: 96m
 
+  # External build context: this service builds from /opt/mpa/intiligence-mcp
+  # (repo checkout sibling), NOT from this repository. It is never started by
+  # the automated deploy workflow; enable manually with:
+  #   git clone <intiligence-mcp-url> /opt/mpa/intiligence-mcp
+  #   docker compose --profile evidence up -d --build intiligence-mcp
   intiligence-mcp:
     build:
       context: ../../intiligence-mcp

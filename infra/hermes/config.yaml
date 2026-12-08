@@ -36,11 +36,13 @@ skills:
   external_dirs:
     - /opt/mpa-skills
 
-# Expose every enabled MCP tool and built-in tool directly in the model's tool
-# list instead of hiding them behind tool_search/tool_describe/tool_call.
+# Hide rarely used MCP tools behind tool_search/tool_describe/tool_call so the
+# per-request tool list stays small (23 bridge tools + 5 MCP servers would
+# otherwise flood every prompt). Frequently used bridge tools are still
+# discoverable by name search in one hop.
 tools:
   tool_search:
-    enabled: "off"
+    enabled: "on"
   connectors:
     enabled: false
 

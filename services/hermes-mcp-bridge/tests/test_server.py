@@ -124,3 +124,44 @@ async def test_plan_approval_and_execution_tools_call_separate_gates(monkeypatch
         ("POST", "/v1/plans/" + plan_id + "/approve"),
         ("POST", "/v1/plans/" + plan_id + "/execute"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_middleware_returns_429_after_limit(monkeypatch):
+    from mpa_hermes_mcp_bridge.server import RateLimitMiddleware
+
+    current = {"t": 100.0}
+
+    def fake_clock():
+        return current["t"]
+
+    async def inner_app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    limited = RateLimitMiddleware(inner_app, limit=2, clock=fake_clock)
+    transport = ASGITransport(app=limited)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        assert (await client.get("/mcp")).status_code == 200
+        assert (await client.get("/mcp")).status_code == 200
+        blocked = await client.get("/mcp")
+        assert blocked.status_code == 429
+        assert int(blocked.headers["retry-after"]) >= 1
+        current["t"] += 61.0
+        assert (await client.get("/mcp")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_healthz_is_never_limited():
+    from mpa_hermes_mcp_bridge.server import RateLimitMiddleware
+
+    async def inner_app(scope, receive, send):
+        body = b'{"status":"ok"}'
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": body})
+
+    limited = RateLimitMiddleware(inner_app, limit=1, clock=lambda: 0.0)
+    transport = ASGITransport(app=limited)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        for _ in range(5):
+            assert (await client.get("/healthz")).status_code == 200
