@@ -50,7 +50,9 @@ Updated: 2026-11-29
 - [ ] Web UI sub-task tree view: parent plan -> spawned task IDs mapping (persisted via save_project_memory tag master-plan) is visible only through the project memory panel; a dedicated orchestration tree view is still open.
 - [x] Multi-session support (v1): a durable ChatSession entity in the control plane (create/list/rename/archive/delete with auth + CSRF), a sessions sidebar in the web UI, and the active session ID forwarded to Hermes runs (session_id was already accepted by HermesRunRequest); per-session transcript history across browser reloads remains a follow-up.
 - [x] Single-bot Telegram notifier: Hermes is the only inbound receiver for chat/voice/files/commands; the task-worker notifier uses the same TELEGRAM_BOT_TOKEN for outbound status/incident messages only, and never polls or registers a webhook. Alert links deep-link to the matching task in the Mini App.
-- [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace.
+- [ ] Langfuse link surface: task records do not carry the Hermes trace ID, so the UI cannot deep-link a task to its Langfuse trace. (Hermes returns only run_id; an exact trace link requires exposing the trace ID from the Hermes gateway API or reading it from the task-worker's own OTel spans.)
+- [x] Owner login rate limiting: an in-process sliding-window limiter (10 attempts / 5 minutes per client IP, honoring X-Forwarded-For, 429 + Retry-After) guards /v1/auth/login and /v1/auth/telegram.
+- [x] Optional digest pinning: scripts/pin_image_digests.sh captures multi-arch index digests for the postgres/db-backup/caddy/docker-socket-proxy/langfuse images into infra/compose.digests.yaml; the automated deploy includes that file when present.
 - [ ] Verify one real Telegram bot end to end: Hermes receives a message, the outbound notifier posts a task alert, and its Mini App link opens the matching task.
 - [x] Eliminate 409 Conflict hazard: only Hermes consumes inbound Telegram updates; the M_P_A notifier is outbound-only and shares the same bot token without getUpdates/webhook calls.
 

@@ -112,6 +112,18 @@ cd /opt/mpa/M_P_A/infra
 docker compose -f compose.yaml --env-file ../.env --profile evidence up -d --build intiligence-mcp
 ```
 
+### Optional: pin infra images to registry digests
+
+The database, backup, proxy, Caddy, and Langfuse images float on tags. To freeze them at their current upstream content, generate a digest-pinned override on the server; the automated deploy picks it up automatically:
+
+```bash
+cd /opt/mpa/M_P_A
+bash scripts/pin_image_digests.sh
+git -C /opt/mpa/M_P_A status --short infra/compose.digests.yaml
+```
+
+Regenerate deliberately after reviewing an upstream release; delete `infra/compose.digests.yaml` to return to floating tags.
+
 ## 7. Verify end to end
 
 ```bash
