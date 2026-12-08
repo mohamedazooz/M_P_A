@@ -68,6 +68,7 @@ class TaskView(BaseModel):
 
 class ChatSessionCreate(BaseModel):
     title: str = Field(default="Session", min_length=1, max_length=200)
+    project_slug: str = Field(default="", pattern=r"^(|[a-z0-9][a-z0-9_-]{0,79})$")
 
     @field_validator("title")
     @classmethod
@@ -98,9 +99,27 @@ class ChatSessionView(BaseModel):
 
     id: UUID
     title: str
+    project_slug: str
     archived: bool
     created_at: datetime
     updated_at: datetime
+
+
+class ChatMessageCreate(BaseModel):
+    role: Literal["user", "assistant", "system"]
+    content: str = Field(min_length=1, max_length=40_000)
+    run_id: str | None = Field(default=None, max_length=128)
+
+
+class ChatMessageView(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    session_id: UUID
+    role: str
+    content: str
+    run_id: str | None
+    created_at: datetime
 
 
 class TaskEventCreate(BaseModel):

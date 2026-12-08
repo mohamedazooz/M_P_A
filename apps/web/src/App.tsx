@@ -393,7 +393,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
       if (!response.ok) throw new Error(await responseError(response));
       const saved = await response.json() as ProjectOption;
       setProjects((items) => [...items.filter((item) => item.slug !== saved.slug), saved].sort((a,b) => a.name.localeCompare(b.name)));
-      const session: ChatSession = { id: crypto.randomUUID(), title: "New chat", project_slug: saved.slug, updated_at: new Date().toISOString(), transcript: [], run_history: [] };
+      const session = await createSessionState(saved.slug);
       setSessions((items) => [session, ...items]);
       selectedSessionRef.current = session.id;
       setSelectedSessionId(session.id);
@@ -669,6 +669,19 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                     ? "Agent finished this request."
                     : "Agent " + terminal + (detail ? ": " + detail : ". Open Activity for the execution details.");
                   addSessionTranscript(sessionId, "system", notice);
+                  const persistedText = String(parsed.output ?? parsed.text ?? parsed.message ?? "").trim();
+                  if (persistedText) {
+                    void (async () => {
+                      try {
+                        await fetch(apiUrl("/v1/sessions/") + encodeURIComponent(sessionId) + "/messages", {
+                          method: "POST",
+                          credentials: "same-origin",
+                          headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+                          body: JSON.stringify({ role: "assistant", content: persistedText.slice(0, 40000), run_id: id }),
+                        });
+                      } catch { /* transcript stays local-only when the server write fails */ }
+                    })();
+                  }
                 }
               }
             } catch {
@@ -692,7 +705,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
         setActiveSessionRuns((items) => items.filter((session) => session !== sessionId));
       }
     }
-  }, [addSessionTranscript, loadProjectPlans]);
+  }, [addSessionTranscript, loadProjectPlans, csrf]);
 
   const streamTaskEvents = useCallback(async (id: string, afterId = 0) => {
     taskAbortRef.current?.abort();
@@ -1081,8 +1094,24 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     };
   }, [stopVoice]);
 
-  const createSession = useCallback((slug = projectSlug) => {
-    const session: ChatSession = { id: crypto.randomUUID(), title: "New chat", project_slug: slug, updated_at: new Date().toISOString(), transcript: [], run_history: [] };
+  const createSessionState = useCallback(async (slug: string, title = "New chat"): Promise<ChatSession> => {
+    let id: string = crypto.randomUUID();
+    try {
+      const response = await fetch(apiUrl("/v1/sessions"), {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ title, ...(slug ? { project_slug: slug } : {}) }),
+      });
+      if (response.ok) {
+        const created = await response.json() as { id?: string };
+        if (created?.id) id = created.id;
+      }
+    } catch { /* offline: keep a local-only session id */ }
+    return { id, title, project_slug: slug, updated_at: new Date().toISOString(), transcript: [], run_history: [] };
+  }, [csrf]);
+
+  const createSession = useCallback(async (slug = projectSlug) => {
+    const session = await createSessionState(slug);
     setSessions((items) => [session, ...items]);
     selectedSessionRef.current = session.id;
     setSelectedSessionId(session.id);
@@ -1094,7 +1123,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     setRunStatus("idle");
     setError("");
     setActivePage("chat");
-  }, [projectSlug]);
+  }, [projectSlug, createSessionState]);
 
   const selectSession = useCallback((session: ChatSession) => {
     selectedSessionRef.current = session.id;
@@ -1106,7 +1135,41 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     setRunEvents([]);
     setRunStatus("idle");
     setActivePage("chat");
+    void (async () => {
+      try {
+        const response = await fetch(apiUrl("/v1/sessions/") + encodeURIComponent(session.id) + "/messages", { credentials: "same-origin" });
+        if (!response.ok) return;
+        const rows = await response.json() as Array<{ role: string; content: string }>;
+        if (!Array.isArray(rows) || rows.length === 0) return;
+        const restored = rows
+          .filter((row) => ["user", "assistant", "system"].includes(row.role) && typeof row.content === "string")
+          .map((row) => ({ role: row.role, text: row.content })) as TranscriptItem[];
+        setSessions((items) => items.map((item) => item.id === session.id ? { ...item, transcript: restored } : item));
+        if (selectedSessionRef.current === session.id) setTranscript(restored);
+      } catch { /* keep the local transcript on fetch failure */ }
+    })();
   }, []);
+
+  useEffect(() => {
+    if (authState !== "authenticated") return;
+    void (async () => {
+      try {
+        const response = await fetch(apiUrl("/v1/sessions"), { credentials: "same-origin" });
+        if (!response.ok) return;
+        const rows = await response.json() as Array<{ id: string; title: string; project_slug?: string; updated_at: string }>;
+        if (!Array.isArray(rows)) return;
+        setSessions((items) => {
+          const known = new Set(items.map((item) => item.id));
+          const merged = [...items];
+          for (const row of rows) {
+            if (!row?.id || known.has(row.id)) continue;
+            merged.push({ id: row.id, title: row.title, project_slug: row.project_slug || "", updated_at: row.updated_at, transcript: [], run_history: [] });
+          }
+          return merged.sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+        });
+      } catch { /* offline: local sessions only */ }
+    })();
+  }, [authState]);
 
   useEffect(() => {
     if (authState !== "authenticated") { setSessionsLoaded(false); return; }
