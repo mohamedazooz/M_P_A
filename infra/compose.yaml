@@ -437,6 +437,10 @@ services:
       # Langfuse v2 reads the salt from SALT (env.mjs runtimeEnv), not
       # SALT_ENCRYPTION_KEY; without it the server fails env validation.
       SALT: ${LANGFUSE_SALT_ENCRYPTION_KEY:?Set LANGFUSE_SALT_ENCRYPTION_KEY in .env}
+      # Next.js standalone binds to HOSTNAME; Docker sets it to the container
+      # id, which resolves to the container IP only and breaks the loopback
+      # healthcheck. Bind all interfaces instead.
+      HOSTNAME: "0.0.0.0"
       TELEMETRY_ENABLED: "false"
     depends_on:
       postgres:
