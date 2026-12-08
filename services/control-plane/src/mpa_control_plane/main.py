@@ -2,6 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager
 import re
 import secrets
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timezone
 from collections.abc import AsyncIterator
 from typing import Annotated, Any
@@ -99,6 +101,45 @@ app.include_router(agent_router)
 app.include_router(skill_router)
 app.include_router(integration_router)
 
+
+
+class LoginRateLimiter:
+    def __init__(
+        self,
+        *,
+        max_attempts: int = 10,
+        window_seconds: float = 300.0,
+        clock: Any = time.monotonic,
+    ) -> None:
+        self.max_attempts = max_attempts
+        self.window_seconds = window_seconds
+        self.clock = clock
+        self._attempts: dict[str, deque[float]] = defaultdict(deque)
+
+    def _client_key(self, request: Request) -> str:
+        forwarded = request.headers.get("x-forwarded-for", "")
+        client_ip = forwarded.split(",")[0].strip() if forwarded else ""
+        if not client_ip:
+            client_ip = request.client.host if request.client else "unknown"
+        return client_ip
+
+    def check(self, request: Request) -> None:
+        key = self._client_key(request)
+        now = float(self.clock())
+        attempts = self._attempts[key]
+        while attempts and now - attempts[0] >= self.window_seconds:
+            attempts.popleft()
+        if len(attempts) >= self.max_attempts:
+            retry_after = max(1, int(self.window_seconds - (now - attempts[0])))
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts; try again later",
+                headers={"Retry-After": str(retry_after)},
+            )
+        attempts.append(now)
+
+
+login_rate_limiter = LoginRateLimiter()
 
 
 class LoginRequest(BaseModel):
@@ -238,6 +279,7 @@ async def telegram_mini_app_login(
     request: Request,
 ) -> dict[str, str]:
     """Validate Telegram-signed Mini App data and mint the same owner session."""
+    login_rate_limiter.check(request)
     settings = get_settings()
     bot_token = settings.telegram_bot_token.get_secret_value()
     if not bot_token or not settings.telegram_allowed_users.strip():
@@ -272,6 +314,7 @@ async def telegram_mini_app_login(
 
 @app.post("/v1/auth/login", tags=["auth"])
 async def login(payload: LoginRequest, request: Request) -> dict[str, str]:
+    login_rate_limiter.check(request)
     settings = get_settings()
     password_hash = settings.owner_password_hash.get_secret_value()
     if not settings.session_secret.get_secret_value() or not password_hash:

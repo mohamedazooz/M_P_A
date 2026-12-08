@@ -54,7 +54,9 @@ jobs:
             tar -xzf /tmp/mpa-release.tar.gz -C /opt/mpa/M_P_A
             rm -f /tmp/mpa-release.tar.gz
             cd /opt/mpa/M_P_A/infra
-            docker compose --env-file ../.env -f compose.yaml -f compose.hardened.yaml \
+            DIGEST_ARGS=""
+            if [ -f compose.digests.yaml ]; then DIGEST_ARGS="-f compose.digests.yaml"; fi
+            docker compose --env-file ../.env -f compose.yaml -f compose.hardened.yaml $DIGEST_ARGS \
               --profile assistant --profile telegram --profile backups \
               up -d --build
             docker ps --format "table {{.Names}}\t{{.Status}}"
