@@ -31,7 +31,7 @@ from .incidents import list_incidents, record_incident
 from .agent_routes import router as agent_router
 from .telegram_auth import validate_telegram_init_data
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
-from .sessions import router as sessions_router
+from .sessions import persist_run_user_message, router as sessions_router
 from .tasks import router as tasks_router
 from .plans import router as plans_router
 from .observability import configure_observability, shutdown_observability
@@ -700,6 +700,7 @@ async def start_hermes_run(
     result["mpa_mode"] = payload.mode
     result["agent"] = {"id": profile.id, "name": profile.name}
     result["selected_model"] = {"provider": role.provider, "model": role.model}
+    await persist_run_user_message(session, payload.session_id, payload.input, str(result["run_id"]))
     return result
 
 @app.get("/v1/hermes/runs/{run_id}", tags=["hermes"])
