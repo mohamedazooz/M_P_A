@@ -16,6 +16,7 @@ def test_openhands_conversation_uses_bounded_openrouter_retries(monkeypatch) -> 
         gemini_api_key=SecretStr("synthetic-gemini-key"),
         openhands_llm_model="openrouter/particle-ai/particle-1:free",
         openhands_llm_base_url="",
+        openhands_conversation_runtime="local",
     )
     monkeypatch.setattr(activities, "get_settings", lambda: settings)
     captured: dict = {}
@@ -54,6 +55,7 @@ def test_openhands_uses_huggingface_openai_compatible_endpoint(monkeypatch) -> N
         openhands_agent_server_url="http://localhost:8000",
         hf_token=SecretStr("synthetic-hf-token"),
         openhands_llm_base_url="",
+        openhands_conversation_runtime="local",
     )
     monkeypatch.setattr(activities, "get_settings", lambda: settings)
     captured: dict = {}
