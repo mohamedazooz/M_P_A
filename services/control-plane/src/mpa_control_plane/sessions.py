@@ -96,7 +96,7 @@ async def list_session_messages(
     rows = await session.scalars(
         select(ChatMessage)
         .where(ChatMessage.session_id == session_id)
-        .order_by(ChatMessage.created_at.asc(), ChatMessage.id.asc())
+        .order_by(ChatMessage.id.asc())
         .limit(limit)
     )
     return [ChatMessageView.model_validate(row) for row in rows]

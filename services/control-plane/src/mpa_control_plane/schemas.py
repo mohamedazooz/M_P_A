@@ -114,7 +114,7 @@ class ChatMessageCreate(BaseModel):
 class ChatMessageView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
-    id: UUID
+    id: int
     session_id: UUID
     role: str
     content: str
