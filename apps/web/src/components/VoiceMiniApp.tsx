@@ -415,22 +415,15 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       <section className="miniapp-stage">
         <button
           type="button"
-          className={`miniapp-orb-trigger mode-${visualMode}`}
+          className="miniapp-orb-trigger"
           onClick={() => void toggleVoice()}
           aria-label={isConnected ? "Stop voice session" : "Start voice session"}
         >
           <AuroraWaveCanvas mode={visualMode} level={isConnected ? 0.6 : 0.1} />
-          <span className="miniapp-avatar-ring" aria-hidden="true">
-            <img
-              src={`${import.meta.env.BASE_URL}avatar-mpa.jpg`}
-              alt="Layla AI Assistant"
-              className="miniapp-avatar-img"
-            />
-          </span>
         </button>
 
         <div className="miniapp-hero-copy">
-          <p className="miniapp-eyebrow">أهلاً بيك · ليلى · M_P_A AI ARCHITECT</p>
+          <p className="miniapp-eyebrow">أهلاً بيك · M_P_A PERSONAL AGENT</p>
           <h1 className="miniapp-headline">{headline}</h1>
           {authStatus === "guest" && (
             <form className="miniapp-guest-auth" onSubmit={handleGuestLogin}>
