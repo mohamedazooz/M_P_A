@@ -309,7 +309,9 @@ services:
       OH_CONVERSATION_IMAGE: "ghcr.io/openhands/agent-server:latest-python-minimal"
       OH_ENABLE_BROWSER: "false"
       OH_PRELOAD_TOOLS: "false"
-      OH_CONVERSATION_IDLE_TTL_SECONDS: "300"
+      # Keep idle conversations ready instead of reaping them after 5 min:
+      # 24h idle TTL means a warm conversation survives normal idle gaps.
+      OH_CONVERSATION_IDLE_TTL_SECONDS: "86400"
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - openhands_data:/opt/openhands/workspace
