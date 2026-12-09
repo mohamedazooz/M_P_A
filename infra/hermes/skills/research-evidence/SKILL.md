@@ -2,7 +2,9 @@
 name: mpa-research-evidence
 description: Research with Exa, Firecrawl, Playwright, and Intiligence MCP, verify primary sources, and persist auditable evidence and claims.
 ---
+
 # Research with evidence
+
 1. Translate the user's idea into concrete questions, hypotheses, constraints, and acceptance criteria.
 2. Search with Exa (`web_search_exa`) for semantic discovery and code/documentation references, and Firecrawl (`firecrawl_search`) as a complementary web index; snippets are discovery hints, not proof.
 3. Fetch official docs, release notes, standards, and source repositories with `web_fetch_exa`, `firecrawl_scrape`, or `research_fetch` (`intiligence_evidence`). Use `playwright_browser` (`browser_navigate`, `browser_snapshot`) only when JavaScript rendering or browser interaction is required.
@@ -15,3 +17,4 @@ description: Research with Exa, Firecrawl, Playwright, and Intiligence MCP, veri
 10. Respect robots directives, provider terms, rate limits, access controls, and user-approved scope. Never evade authentication, paywalls, CAPTCHAs, or technical restrictions.
 11. Research is not implementation: create a task plan (`create_project_plan`), define tests, then use `create_coding_task` in the selected project. Do not change unrelated repositories.
 12. If a provider is unavailable or rate-limited, report it and use the other configured provider. Do not silently claim full coverage from partial results.
+13. All research tools are eager (tool_search off): call them directly by their `mcp__<server>__<tool>` names. Before re-fetching a page, check the knowledge base (`knowledge_chunks` in Postgres, populated by `scripts/knowledge_ingest.sh`) — prefer ingested evidence with its SHA-256 provenance over a fresh scrape.

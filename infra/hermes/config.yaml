@@ -36,13 +36,14 @@ skills:
   external_dirs:
     - /opt/mpa-skills
 
-# Hide rarely used MCP tools behind tool_search/tool_describe/tool_call so the
-# per-request tool list stays small (23 bridge tools + 5 MCP servers would
-# otherwise flood every prompt). Frequently used bridge tools are still
-# discoverable by name search in one hop.
+# Owner directive: expose the full tool catalog to the agent (all MCP servers
+# including intiligence_evidence, exa_search, firecrawl_web and
+# playwright_browser). "off" disables the tool_search deferral tier so every
+# registered tool is eager in every prompt instead of hidden behind
+# tool_search/tool_describe/tool_call discovery.
 tools:
   tool_search:
-    enabled: "on"
+    enabled: "off"
   connectors:
     enabled: false
 
@@ -66,7 +67,10 @@ mcp_servers:
     supports_parallel_tool_calls: true
 
   firecrawl_web:
-    url: "https://mcp.firecrawl.dev/v2/mcp"
+    # Keyed endpoint: ${FIRECRAWL_API_KEY} is interpolated from the container
+    # environment at config load (never commit the key). An unset key fails
+    # closed at startup instead of silently degrading to keyless limits.
+    url: "https://mcp.firecrawl.dev/${FIRECRAWL_API_KEY}/v2/mcp"
     connect_timeout: 25
     timeout: 120
     supports_parallel_tool_calls: false

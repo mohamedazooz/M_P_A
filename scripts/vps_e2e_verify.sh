@@ -17,8 +17,8 @@ POSTGRES_LOCAL="127.0.0.1:15432"
 PASS=0
 FAIL=0
 
-pass() { printf '\033[1;32m[PASS]\033[0m %s\n' "$*"; ((PASS++)); }
-fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*"; ((FAIL++)); }
+pass() { printf '\033[1;32m[PASS]\033[0m %s\n' "$*"; PASS=$((PASS + 1)); }
+fail() { printf '\033[1;31m[FAIL]\033[0m %s\n' "$*"; FAIL=$((FAIL + 1)); }
 info() { printf '\033[1;36m[INFO]\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
 
@@ -142,19 +142,26 @@ else
   fail "HTML does not reference /agents/assets/ (subpath may be broken)"
 fi
 
-# 4b. POST /agents/v1/auth/login with password 1234
-LOGIN_RESPONSE=$(curl -fsS -X POST "${AGENTS_URL}/v1/auth/login" \
-  -H "Content-Type: application/json" \
-  -d '{"password": "1234"}' \
-  -c /tmp/mpa_cookies.txt 2>/dev/null || echo '{}')
-
-if echo "${LOGIN_RESPONSE}" | jq -e '.user_id == "owner"' >/dev/null 2>&1; then
-  pass "POST /v1/auth/login with '1234' -> 200 OK + user_id=owner"
-  CSRF_TOKEN=$(echo "${LOGIN_RESPONSE}" | jq -r '.csrf_token')
-  info "  CSRF token: ${CSRF_TOKEN:0:16}..."
-else
-  fail "POST /v1/auth/login -> $(echo "${LOGIN_RESPONSE}" | jq -r '.detail // .error // "unknown error"')"
+# 4b. POST login with MPA_OWNER_PASSWORD from the environment.
+# Never fall back to a shared default password.
+if [[ -z "${MPA_OWNER_PASSWORD:-}" ]]; then
+  fail "MPA_OWNER_PASSWORD is unset; refusing a shared default password"
   CSRF_TOKEN=""
+else
+  LOGIN_BODY=$(jq -n --arg password "${MPA_OWNER_PASSWORD}" '{password:$password}')
+  LOGIN_RESPONSE=$(curl -fsS -X POST "${AGENTS_URL}/v1/auth/login" \
+    -H "Content-Type: application/json" \
+    -d "${LOGIN_BODY}" \
+    -c /tmp/mpa_cookies.txt 2>/dev/null || echo '{}')
+
+  if echo "${LOGIN_RESPONSE}" | jq -e '.user_id == "owner"' >/dev/null 2>&1; then
+    pass "POST /v1/auth/login -> 200 OK + user_id=owner"
+    CSRF_TOKEN=$(echo "${LOGIN_RESPONSE}" | jq -r '.csrf_token')
+    info "  CSRF token: ${CSRF_TOKEN:0:16}..."
+  else
+    fail "POST /v1/auth/login -> $(echo "${LOGIN_RESPONSE}" | jq -r '.detail // .error // "unknown error"')"
+    CSRF_TOKEN=""
+  fi
 fi
 
 # Check Set-Cookie header
@@ -272,6 +279,23 @@ if [[ -n "${BACKUP_FILES}" ]]; then
   fi
 else
   warn "db-backup: no backup files yet (may need more time)"
+fi
+
+# 6d. Intiligence MCP real tool calls (not just container health)
+info "6d. Intiligence MCP live tool-call smoke"
+if docker cp /opt/mpa/M_P_A/scripts/smoke_intiligence_mcp.py mpa-hermes:/tmp/smoke_intiligence_mcp.py 2>/dev/null \
+   && docker exec mpa-hermes /opt/hermes/.venv/bin/python /tmp/smoke_intiligence_mcp.py; then
+  pass "Intiligence MCP: list_tools + research_check_robots + research_fetch passed"
+else
+  fail "Intiligence MCP: live tool-call smoke failed (see output above)"
+fi
+
+# 6e. Knowledge base tables exist and accept the ingestion pipeline schema
+if docker exec mpa-postgres psql -U mpa -d mpa -t -c \
+     "SELECT to_regclass('public.knowledge_chunks');" 2>/dev/null | grep -q knowledge_chunks; then
+  pass "Knowledge base: knowledge_chunks table present"
+else
+  fail "Knowledge base: knowledge_chunks table missing (apply infra/postgres/init/006-knowledge-base.sql)"
 fi
 
 # ============================================================

@@ -37,7 +37,10 @@ services:
       context: ../../intiligence-mcp
       dockerfile: ../platform/infra/intiligence.Dockerfile
     container_name: mpa-intiligence-mcp
-    profiles: ["evidence"]
+    # Always-on with the assistant stack: Hermes registers intiligence_evidence
+    # unconditionally, so the service must exist whenever Hermes runs or its
+    # DNS name fails and Hermes parks the server for up to an hour.
+    profiles: ["assistant", "evidence"]
     restart: unless-stopped
     init: true
     read_only: true
@@ -228,7 +231,10 @@ services:
     mem_limit: 128m
 
   hermes:
-    image: nousresearch/hermes-agent:latest
+    build:
+      context: ./hermes
+      dockerfile: Dockerfile
+    image: mpa-hermes-custom:latest
     container_name: mpa-hermes
     profiles: ["assistant"]
     restart: unless-stopped
@@ -264,6 +270,8 @@ services:
       mcp-bridge:
         condition: service_healthy
       playwright-mcp:
+        condition: service_healthy
+      intiligence-mcp:
         condition: service_healthy
     expose:
       - "8642"
