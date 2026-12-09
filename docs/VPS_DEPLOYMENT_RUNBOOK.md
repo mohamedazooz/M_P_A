@@ -51,7 +51,16 @@ Only use git pull --ff-only after confirming the checkout is clean and the inten
 
 ## 3. Preserve production environment
 
-Do not copy the Windows .env to the server. Preserve existing production credentials and database URLs. Back up .env, then update only these non-secret settings where required:
+Do not copy the Windows .env to the server. Preserve existing production credentials and database URLs. The Deploy to VPS workflow runs `scripts/normalize_vps_host_paths.py` before `docker compose up`. That script rewrites only these keys when their values use a Windows drive prefix, and it refuses to continue if the GitHub App private-key path is not an existing file:
+
+```env
+MPA_PROJECTS_HOST_ROOT=/opt/mpa/projects
+MPA_ARTIFACTS_HOST_ROOT=/opt/mpa/artifacts
+MPA_BACKUPS_HOST_ROOT=/opt/mpa/backups
+MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH=/opt/mpa/secrets/github-app-private-key.pem
+```
+
+The first rewrite keeps a mode-600 copy at `.env.before-hostpath-normalize`. Linux values and every other variable stay as they are. Back up .env, then update only these non-secret settings where required:
 
 ```env
 MPA_ENVIRONMENT=production
