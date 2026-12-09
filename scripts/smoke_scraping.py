@@ -12,6 +12,7 @@ Usage:
 from __future__ import annotations
 
 import asyncio
+import inspect
 import sys
 from html.parser import HTMLParser
 from typing import Any
@@ -19,7 +20,29 @@ from urllib.parse import urlsplit
 
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+
+try:
+    from mcp.client.streamable_http import streamablehttp_client
+except ImportError:  # newer MCP SDK renamed the client factory
+    from mcp.client.streamable_http import streamable_http_client as streamablehttp_client
+
+
+def open_mcp(url: str, **kwargs):
+    """Pass only the keyword arguments this installed MCP SDK accepts."""
+    kwargs.setdefault("max_sse_event_size", 8_000_000)
+    accepted = inspect.signature(streamablehttp_client).parameters
+    return streamablehttp_client(url, **{key: value for key, value in kwargs.items() if key in accepted})
+
+
+def tool_failed(result: object) -> bool:
+    return bool(getattr(result, "is_error", getattr(result, "isError", False)))
+
+
+def tool_data(result: object) -> Any:
+    payload = getattr(result, "structured_content", None)
+    if payload is None:
+        payload = getattr(result, "structuredContent", None)
+    return payload or {}
 
 
 class TitleParser(HTMLParser):
@@ -64,16 +87,16 @@ async def direct_scrape(target: str) -> str:
 
 
 async def firecrawl_scrape(target: str) -> None:
-    async with streamablehttp_client("https://mcp.firecrawl.dev/v2/mcp", timeout=60, sse_read_timeout=60) as (read, write, _):
+    async with open_mcp("https://mcp.firecrawl.dev/v2/mcp", timeout=60, sse_read_timeout=60) as (read, write, *_):
         async with ClientSession(read, write) as session:
             await session.initialize()
             scrape = await session.call_tool(
                 "firecrawl_scrape",
                 {"url": target, "formats": ["markdown"], "maxAge": 172800000},
             )
-            if scrape.isError:
+            if tool_failed(scrape):
                 raise RuntimeError("Firecrawl scrape returned an error")
-            payload: Any = scrape.structuredContent or {}
+            payload: Any = tool_data(scrape)
             data = payload.get("data", {}) if isinstance(payload, dict) else {}
             markdown = str(data.get("markdown", "")) if isinstance(data, dict) else ""
             metadata = data.get("metadata", {}) if isinstance(data, dict) else {}

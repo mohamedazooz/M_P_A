@@ -11,6 +11,18 @@ from .config import get_settings
 router = APIRouter()
 
 
+def _integration_error_detail(payload: Any) -> Any:
+    """Keep worker validation errors. FastAPI 422 `detail` is a list, not a string."""
+    if not isinstance(payload, dict):
+        return "Integration request failed"
+    detail = payload.get("detail")
+    if isinstance(detail, str):
+        return detail[:700]
+    if isinstance(detail, list):
+        return detail
+    return "Integration request failed"
+
+
 async def _worker_request(path: str, payload: dict[str, Any] | None = None, *, timeout: float = 180.0) -> Any:
     settings = get_settings()
     token = settings.api_token.get_secret_value()
@@ -30,9 +42,7 @@ async def _worker_request(path: str, payload: dict[str, Any] | None = None, *, t
         code = exc.response.status_code if 400 <= exc.response.status_code < 500 else 502
         detail = "Integration request failed"
         try:
-            data = exc.response.json()
-            if isinstance(data, dict) and isinstance(data.get("detail"), str):
-                detail = data["detail"][:700]
+            detail = _integration_error_detail(exc.response.json())
         except ValueError:
             pass
         raise HTTPException(status_code=code, detail=detail) from exc

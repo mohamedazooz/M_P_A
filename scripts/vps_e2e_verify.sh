@@ -211,9 +211,10 @@ if [[ -n "${CSRF_TOKEN}" ]]; then
 fi
 
 # 4f. Wrong password returns 401
-WRONG_RESPONSE=$(curl -fsS -X POST "${AGENTS_URL}/v1/auth/login" \
+# Do not use curl -f: a 401 is the expected result, and -f discards that body.
+WRONG_RESPONSE=$(curl -sS -X POST "${AGENTS_URL}/v1/auth/login" \
   -H "Content-Type: application/json" \
-  -d '{"password": "wrong"}' 2>/dev/null || echo '{}')
+  -d '{"password": "wrong"}' || echo '{}')
 if echo "${WRONG_RESPONSE}" | jq -e '.detail == "Invalid credentials"' >/dev/null 2>&1; then
   pass "Wrong password -> 401 Unauthorized"
 else
@@ -261,7 +262,7 @@ fi
 
 # 6b. Langfuse health
 LANGFUSE_HEALTH=$(curl -fsS "${LANGFUSE_URL}/api/public/health" 2>/dev/null || echo '{}')
-if echo "${LANGFUSE_HEALTH}" | jq -e '.status == "ok"' >/dev/null 2>&1; then
+if echo "${LANGFUSE_HEALTH}" | jq -e '.status | ascii_downcase == "ok"' >/dev/null 2>&1; then
   pass "Langfuse health (${LANGFUSE_URL}/api/public/health) -> OK"
 else
   fail "Langfuse health -> $(echo "${LANGFUSE_HEALTH}" | jq -r '.status // "failed"')"

@@ -90,7 +90,11 @@ services:
       - no-new-privileges:true
     cap_drop: [ALL]
     pids_limit: 128
-    mem_limit: 384m
+    # Chromium crashes with Docker's 64MB /dev/shm and a 384MB cgroup.
+    # Playwright's Docker guide requires a larger IPC/shm space; one browser
+    # session needs about 450MB.
+    shm_size: 1gb
+    mem_limit: 768m
     cpus: 0.20
     tmpfs:
       - /tmp:mode=1777
@@ -477,10 +481,12 @@ services:
       - |
         while true; do
           ts="$$(date +%Y%m%d-%H%M%S)"
-          if pg_dump -h postgres -U mpa -d mpa -Fc -f "/backups/mpa-$${ts}.dump"; then
+          dump="/backups/mpa-$${ts}.dump"
+          if pg_dump -h postgres -U mpa -d mpa -Fc -f "$${dump}"; then
             echo "backup mpa-$${ts}.dump completed"
           else
             echo "backup mpa-$${ts}.dump FAILED"
+            rm -f "$${dump}"
           fi
           find /backups -name 'mpa-*.dump' -mtime +${MPA_BACKUP_RETENTION_DAYS:-14} -delete
           sleep 86400

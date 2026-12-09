@@ -77,7 +77,7 @@ Telegram:
 
 The same server-side OPENROUTER_API_KEY is passed only to Control Plane and task worker. Never expose it through Vite variables or browser code. Do not print secrets to logs or command output.
 
-Owner authentication must use a unique strong password stored as an Argon2id hash. Do not use a default/shared password such as 1234.
+Owner authentication must use a unique strong password stored as an Argon2id hash. Do not use a default or shared password. `scripts/vps_e2e_verify.sh` reads `MPA_OWNER_PASSWORD` from the environment and stops the login check when that variable is unset. The disabled `scripts/vps_deploy_full.sh` hashes `MPA_OWNER_PASSWORD` when it is set; otherwise it generates a secret with openssl, stores that secret only in `/opt/mpa/secrets/owner-password` (mode 600), and writes the Argon2id hash into `.env`. It does not print the password. An `intiligence-mcp` clone failure is fatal because Hermes depends on that service.
 
 ## 4. Validate Compose
 
@@ -159,4 +159,15 @@ Then verify:
 - Test restart/health recovery only in a maintenance window.
 - Record CPU, RAM, disk, DBOS backlog, container restarts and failures.
 
-Do not consider the rollout complete until the existing nginx host, production Compose stack, Telegram Menu Button and chat → plan → task → review → test flow have been exercised on the real server. This runbook does not claim that the VPS has been deployed.
+Do not consider the product rollout complete until the Telegram Menu Button and chat → plan → task → review → test flow have been exercised on the real server. The host hardening in section 9 was checked on 2026-12-09. That check did not cover the Telegram or task-flow checklist.
+
+## 9. Host state checked on 2026-12-09
+
+The existing Azure Ubuntu 24.04 host stayed in place. These are the checks that ran:
+
+- `ufw` is active. Incoming allow is TCP 22, 80, and 443 on IPv4 and IPv6. A previously inactive allow for `8080/tcp` was removed because nothing was listening on 8080.
+- `manhattan-backend` listens on `127.0.0.1:5000`. Nginx `/api/` still proxies there. On the server, `src/main.ts` and `dist/main.js` call `app.listen(port, process.env.HOST ?? '127.0.0.1')`. That school-repo edit is uncommitted.
+- `/etc/nginx/sites-available/mpa.conf` no longer contains a server block. The previous file is `/opt/mpa/backups/nginx-20261209/mpa.conf`. Live M_P_A remains `https://www.manhattanschool.net/agents/` through the default site to `127.0.0.1:18081`.
+- `db-backup` deletes the dump file when `pg_dump` fails. The empty `mpa-20261208-154716.dump` was removed. `mpa-20261209-144142.dump` (104K, 168 restore-list entries) restored into temporary database `mpa_backup_probe` (12 public tables), and that database was dropped. Control-plane `http://127.0.0.1:18080/healthz` returned 200 after the restore drill.
+- From outside the server, the school homepage and `/agents/` returned 200, `/api/` returned 404, and TCP port 5000 timed out.
+- RAM was not changed. The VM is still 3.8 GiB. A new SSH session succeeded after the firewall was enabled.

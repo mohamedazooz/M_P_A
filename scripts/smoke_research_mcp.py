@@ -1,6 +1,7 @@
 ﻿from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import sys
 from typing import Any
@@ -8,7 +9,29 @@ from urllib.parse import urldefrag, urlsplit
 
 from dotenv import load_dotenv
 from mcp import ClientSession
-from mcp.client.streamable_http import streamablehttp_client
+
+try:
+    from mcp.client.streamable_http import streamablehttp_client
+except ImportError:  # newer MCP SDK renamed the client factory
+    from mcp.client.streamable_http import streamable_http_client as streamablehttp_client
+
+
+def open_mcp(url: str, **kwargs):
+    """Pass only the keyword arguments this installed MCP SDK accepts."""
+    kwargs.setdefault("max_sse_event_size", 8_000_000)
+    accepted = inspect.signature(streamablehttp_client).parameters
+    return streamablehttp_client(url, **{key: value for key, value in kwargs.items() if key in accepted})
+
+
+def tool_failed(result: object) -> bool:
+    return bool(getattr(result, "is_error", getattr(result, "isError", False)))
+
+
+def tool_data(result: object) -> Any:
+    payload = getattr(result, "structured_content", None)
+    if payload is None:
+        payload = getattr(result, "structuredContent", None)
+    return payload or {}
 
 # Load .env so FIRECRAWL_API_KEY is available to this standalone script
 load_dotenv()
@@ -22,7 +45,7 @@ async def main() -> int:
     }
     results: dict[str, Any] = {}
 
-    async with streamablehttp_client("https://mcp.exa.ai/mcp", timeout=45, sse_read_timeout=45) as (read, write, _):
+    async with open_mcp("https://mcp.exa.ai/mcp", timeout=45, sse_read_timeout=45) as (read, write, *_):
         async with ClientSession(read, write) as session:
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}
@@ -37,7 +60,7 @@ async def main() -> int:
                     "numResults": 3,
                 },
             )
-            if search.isError:
+            if tool_failed(search):
                 raise RuntimeError("Exa search returned an error")
             results["exa_result_blocks"] = len(search.content)
             print("EXA: connected; tools verified; search call passed")
@@ -46,7 +69,7 @@ async def main() -> int:
         print("SKIP: FIRECRAWL_API_KEY not set, cannot run Firecrawl smoke test")
         return 0
     url = f"https://mcp.firecrawl.dev/{api_key}/v2/mcp"
-    async with streamablehttp_client(url, timeout=60, sse_read_timeout=60) as (read, write, _):
+    async with open_mcp(url, timeout=60, sse_read_timeout=60) as (read, write, *_):
         async with ClientSession(read, write) as session:
             await session.initialize()
             names = {tool.name for tool in (await session.list_tools()).tools}
@@ -62,9 +85,9 @@ async def main() -> int:
                     "objective": "Find current public pages relevant to the user's engineering research request.",
                 },
             )
-            if search.isError:
+            if tool_failed(search):
                 raise RuntimeError("Firecrawl search returned an error")
-            payload = search.structuredContent or {}
+            payload = tool_data(search)
             data = payload.get("data", {}) if isinstance(payload, dict) else {}
             pages = data.get("web", []) if isinstance(data, dict) else []
             seed_url = next((page.get("url") for page in pages if isinstance(page, dict) and page.get("url")), None)
@@ -82,11 +105,11 @@ async def main() -> int:
                     "objective": "Read the selected public source and return its outbound links for a bounded same-host crawl.",
                 },
             )
-            if first.isError:
+            if tool_failed(first):
                 raise RuntimeError("Firecrawl seed scrape returned an error")
 
             scraped_urls = [seed]
-            links = (first.structuredContent or {}).get("links", [])
+            links = tool_data(first).get("links", []) if isinstance(tool_data(first), dict) else []
             candidates: list[str] = []
             for raw in links if isinstance(links, list) else []:
                 if not isinstance(raw, str):
@@ -113,7 +136,7 @@ async def main() -> int:
                         "objective": "Fetch one same-host child page in a bounded documentation crawl.",
                     },
                 )
-                if fetched.isError:
+                if tool_failed(fetched):
                     raise RuntimeError(f"Firecrawl child scrape failed: {candidate}")
                 scraped_urls.append(candidate)
 

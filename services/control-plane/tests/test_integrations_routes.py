@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 
+import httpx
 import pytest
+from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from pydantic import SecretStr
 
@@ -53,3 +55,48 @@ async def test_integrations_status_returns_only_readiness_flags(monkeypatch):
         "huggingface": True,
     }
     assert "n8n-test" not in response.text
+
+
+@pytest.mark.asyncio
+async def test_worker_request_preserves_validation_detail_list(monkeypatch):
+    detail = [
+        {
+            "type": "missing",
+            "loc": ["body", "notebook_path"],
+            "msg": "Field required",
+            "input": {},
+        }
+    ]
+    monkeypatch.setattr(
+        integration_routes,
+        "get_settings",
+        lambda: SimpleNamespace(
+            api_token=SecretStr("integration-test-token"),
+            task_dispatcher_url="http://task-worker.test",
+        ),
+    )
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+        async def request(self, method, url, headers=None, json=None):
+            return httpx.Response(
+                422,
+                json={"detail": detail},
+                request=httpx.Request(method, url),
+            )
+
+    monkeypatch.setattr(integration_routes.httpx, "AsyncClient", FakeClient)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await integration_routes._worker_request("/internal/integrations/kaggle/kernels/push", {})
+
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.detail == detail

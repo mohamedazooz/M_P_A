@@ -363,6 +363,10 @@ def bulk_check(domains, checks=None, max_workers=5):
 # ─── CLI Entry Point ───────────────────────────────────────────────────────
 
 def main():
+    if any(arg in {"-h", "--help"} for arg in sys.argv[1:]):
+        print(__doc__)
+        sys.exit(0)
+
     if len(sys.argv) < 3:
         print(__doc__)
         sys.exit(1)

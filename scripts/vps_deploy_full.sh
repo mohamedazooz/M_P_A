@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # M_P_A Full VPS Deployment — 102.206.132.212 (vps-machsol)
 # Deploys the complete M_P_A Ecosystem with subpath routing under https://www.manhattanschool.net/agents/
-# Owner password: 1234
+# Owner password: MPA_OWNER_PASSWORD if set, otherwise a generated secret
+# written to /opt/mpa/secrets/owner-password (mode 600). Never printed.
 # Runs all 5 profiles: assistant, telegram, backups, observability, evidence
 # Uses docker-socket-proxy for hardened OpenHands socket access
 # Safe for shared host: binds only 127.0.0.1 ports, reuses existing nginx + SSL cert
@@ -30,7 +31,7 @@ echo " Web UI:      https://${MPA_DOMAIN}/agents/"
 echo " Repo:        ${REPO_DIR}"
 echo " Profiles:    assistant, telegram, backups, observability, evidence"
 echo " Hardening:   docker-socket-proxy for OpenHands"
-echo " Owner pass:  1234 (Argon2id hash generated)"
+echo " Owner pass:  MPA_OWNER_PASSWORD or /opt/mpa/secrets/owner-password (not printed)"
 echo "============================================================="
 read -r -p "Continue? [y/N] " CONFIRM
 [[ "${CONFIRM}" == "y" || "${CONFIRM}" == "Y" ]] || fail "Aborted by user"
@@ -77,7 +78,7 @@ git pull --ff-only 2>/dev/null || true
 # intiligence-mcp (for evidence profile)
 if [[ ! -d "${INTELIGENCE_DIR}/.git" ]]; then
   git clone https://github.com/mohamedazooz/intiligence-mcp.git "${INTELIGENCE_DIR}" || \
-    warn "intiligence-mcp clone failed (evidence profile may not work)"
+    fail "intiligence-mcp clone failed; Hermes depends on this service"
 fi
 cd "${INTELIGENCE_DIR}"
 git pull --ff-only 2>/dev/null || true
@@ -85,21 +86,38 @@ git pull --ff-only 2>/dev/null || true
 cd "${REPO_DIR}"
 
 # ============================================================
-# Step 3/9 — Generate hardened .env with password '1234'
+# Step 3/9 — Generate hardened .env
+# Owner password is MPA_OWNER_PASSWORD or a new openssl secret.
+# The plaintext is never printed and is never a shared default.
 # ============================================================
-log "Step 3/9 — Generating hardened .env (owner password: 1234)"
+log "Step 3/9 — Generating hardened .env (owner password from env or generated secret)"
 ENV_FILE="${REPO_DIR}/.env"
 
 # Generate fresh secrets
 gen_secret() { openssl rand -base64 48 | tr -d '\n' | tr '/+' '_-'; }
 gen_hex32() { openssl rand -hex 32; }
 
-# Argon2id hash for password '1234'
-OWNER_HASH=$(python3 - <<'PYEOF'
+if [[ -n "${MPA_OWNER_PASSWORD:-}" ]]; then
+  OWNER_PW="${MPA_OWNER_PASSWORD}"
+else
+  OWNER_PW="$(gen_secret)"
+  install -d -m 700 /opt/mpa/secrets
+  (
+    umask 077
+    printf '%s\n' "${OWNER_PW}" > /opt/mpa/secrets/owner-password
+  )
+  chmod 600 /opt/mpa/secrets/owner-password
+  log "Owner password written to /opt/mpa/secrets/owner-password (not printed)"
+fi
+
+# Argon2id hash. The password is passed only through the child environment.
+OWNER_HASH=$(MPA_OWNER_PASSWORD_FOR_HASH="${OWNER_PW}" python3 - <<'PYEOF'
+import os
 from argon2 import PasswordHasher
-print(PasswordHasher().hash("1234"))
+print(PasswordHasher().hash(os.environ["MPA_OWNER_PASSWORD_FOR_HASH"]))
 PYEOF
 )
+unset OWNER_PW
 
 PG_PW=$(gen_secret)
 API_TOKEN=$(gen_secret)
@@ -212,7 +230,7 @@ DOCKER_MCP_GATEWAY_URL=
 EOF
 
 chmod 600 "${ENV_FILE}"
-log ".env generated with fresh secrets and owner password hash for '1234'"
+log ".env generated with fresh secrets and an Argon2id owner password hash"
 
 # ============================================================
 # Step 4/9 — Validate .env
@@ -344,7 +362,7 @@ echo "============================================================="
 echo " M_P_A Full Deployment COMPLETE"
 echo "============================================================="
 echo " Web UI:         https://www.manhattanschool.net/agents/"
-echo " Owner login:    password '1234'"
+echo " Owner login:    MPA_OWNER_PASSWORD or /opt/mpa/secrets/owner-password"
 echo " Control Plane:  https://www.manhattanschool.net/api/v1/agent_control/healthz"
 echo " Langfuse:       ssh -L 13080:127.0.0.1:13080 machsol@102.206.132.212"
 echo "                 then open http://localhost:13080"
