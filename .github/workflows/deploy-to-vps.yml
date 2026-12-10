@@ -53,13 +53,50 @@ jobs:
             mkdir -p /opt/mpa/M_P_A
             tar -xzf /tmp/mpa-release.tar.gz -C /opt/mpa/M_P_A
             rm -f /tmp/mpa-release.tar.gz
+            # Sibling checkouts that infra/compose.yaml builds from. They are
+            # separate repositories and are not part of the release archive.
+            if [ -d /opt/mpa/openhands-sdk/.git ]; then
+              git -C /opt/mpa/openhands-sdk fetch --quiet origin main || true
+              git -C /opt/mpa/openhands-sdk checkout --quiet main 2>/dev/null || true
+              if [ -z "$(git -C /opt/mpa/openhands-sdk status --porcelain)" ]; then
+                git -C /opt/mpa/openhands-sdk pull --ff-only --quiet || echo "warning: openhands-sdk not fast-forward; keeping existing checkout"
+              else
+                echo "warning: openhands-sdk has local changes; keeping existing checkout"
+              fi
+            elif [ ! -e /opt/mpa/openhands-sdk ]; then
+              git clone --quiet --depth 1 https://github.com/OpenHands/software-agent-sdk.git /opt/mpa/openhands-sdk
+            fi
+            if [ -d /opt/mpa/intiligence-mcp/.git ]; then
+              git -C /opt/mpa/intiligence-mcp fetch --quiet origin main || true
+              git -C /opt/mpa/intiligence-mcp checkout --quiet main 2>/dev/null || true
+              if [ -z "$(git -C /opt/mpa/intiligence-mcp status --porcelain)" ]; then
+                git -C /opt/mpa/intiligence-mcp pull --ff-only --quiet || echo "warning: intiligence-mcp not fast-forward; keeping existing checkout"
+              else
+                echo "warning: intiligence-mcp has local changes; keeping existing checkout"
+              fi
+            else
+              # Legacy partial copy (no .git, no Dockerfile): move aside and
+              # clone fresh. Service state lives in the intiligence_data
+              # volume, not in this directory.
+              if [ -d /opt/mpa/intiligence-mcp ]; then
+                mv /opt/mpa/intiligence-mcp "/opt/mpa/backups/intiligence-partial-$(date +%Y%m%d%H%M%S)"
+              fi
+              git clone --quiet --depth 1 https://github.com/mohamedazooz/intiligence-mcp.git /opt/mpa/intiligence-mcp
+            fi
             cd /opt/mpa/M_P_A/infra
             python3 /opt/mpa/M_P_A/scripts/normalize_vps_host_paths.py /opt/mpa/M_P_A/.env --check-github-key
-            mkdir -p /opt/mpa/projects /opt/mpa/artifacts /opt/mpa/backups
+            mkdir -p /opt/mpa/projects /opt/mpa/artifacts /opt/mpa/backups /opt/mpa/secrets
             DIGEST_ARGS=""
             if [ -f compose.digests.yaml ]; then DIGEST_ARGS="-f compose.digests.yaml"; fi
+            # Retry once: compose can fail recreating a container whose name
+            # was mangled (<id>_<name>) by an earlier name conflict with
+            # "No such container"; the failed attempt removes the stale
+            # container, so a second run recreates it cleanly.
             docker compose --env-file ../.env -f compose.yaml -f compose.hardened.yaml $DIGEST_ARGS \
-              --profile assistant --profile telegram --profile backups \
+              --profile assistant --profile telegram --profile backups --profile observability \
+              up -d --build \
+            || docker compose --env-file ../.env -f compose.yaml -f compose.hardened.yaml $DIGEST_ARGS \
+              --profile assistant --profile telegram --profile backups --profile observability \
               up -d --build
             docker ps --format "table {{.Names}}\t{{.Status}}"
           '
@@ -74,4 +111,6 @@ jobs:
             curl -fsS http://127.0.0.1:18080/healthz
             echo ""
             curl -fsS -o /dev/null -w "Web UI HTTP %{http_code}\n" http://127.0.0.1:18081/
+            curl -fsS http://127.0.0.1:13080/api/public/health
+            echo ""
           '

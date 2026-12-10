@@ -27,15 +27,17 @@ services:
     cpus: 0.10
     mem_limit: 96m
 
-  # External build context: this service builds from /opt/mpa/intiligence-mcp
-  # (repo checkout sibling), NOT from this repository. It is never started by
-  # the automated deploy workflow; enable manually with:
-  #   git clone <intiligence-mcp-url> /opt/mpa/intiligence-mcp
+  # External build context: this service builds from the sibling checkout of
+  # the intiligence-mcp repository (locally M_P_A_Ecosystem/intiligence-mcp,
+  # on the VPS /opt/mpa/intiligence-mcp) using that repo's own Dockerfile.
+  # It is not part of this repository or of the deploy release archive; the
+  # Deploy to VPS workflow clones/updates the sibling checkout before
+  # building. Manual equivalent:
+  #   git clone https://github.com/mohamedazooz/intiligence-mcp.git /opt/mpa/intiligence-mcp
   #   docker compose --profile evidence up -d --build intiligence-mcp
   intiligence-mcp:
     build:
       context: ../../intiligence-mcp
-      dockerfile: ../platform/infra/intiligence.Dockerfile
     container_name: mpa-intiligence-mcp
     # Always-on with the assistant stack: Hermes registers intiligence_evidence
     # unconditionally, so the service must exist whenever Hermes runs or its

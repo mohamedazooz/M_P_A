@@ -56,3 +56,13 @@ owner at least once before it can send a private chat message.
 - If the token was exposed, revoke it with @BotFather and replace it in `.env`.
 - If the bot does not respond, check that the numeric ID is correct and inspect `docker logs mpa-hermes --tail 100`.
 - Do not start a second Hermes gateway with the same Telegram token; Telegram long polling permits only one active consumer for a bot token.
+
+### Polling conflict (409) runbook
+
+Symptom in `docker logs mpa-hermes`: `Conflict: terminated by other getUpdates request`, `telegram_polling_conflict`, or `bot token still polled elsewhere`. Another process is polling the same bot token: a leftover gateway, a host-mode `gateway run`, a local Docker stack, or another machine. Telegram long polling allows exactly one consumer per token, so two pollers keep terminating each other's sessions.
+
+1. On the VPS, run `bash scripts/telegram_poll_guard.sh`. It must report exactly one gateway process inside `mpa-hermes`, no host-mode gateway, and no polling conflict after the last `Connected to Telegram` line.
+2. The guard prints a token fingerprint (SHA-256 prefix, never the token) per container. `mpa-hermes`, `mpa-telegram-notifier`, and `mpa-control-plane` legitimately share the production fingerprint: only Hermes polls, the other two are send-only. Any other gateway running anywhere with the `mpa-hermes` fingerprint is the competing poller — stop it.
+3. After stopping the competing poller, restart the gateway (`docker restart mpa-hermes`) and wait for `Connected to Telegram (polling mode)` in the log. First boot can take several minutes; plugin load timeouts during boot are not fatal by themselves.
+4. Never run a Hermes gateway locally (host process or local Docker) with the production bot token. Local development must use a separate BotFather bot token in the local `.env`; leave `TELEGRAM_BOT_TOKEN` blank locally if no development bot exists yet (the bot stays inactive while the token is blank). The production token belongs only in the VPS `.env`.
+5. If the production token was pasted into a chat or otherwise shared, revoke it with BotFather `/revoke`, issue a new token, update only the VPS `.env`, and restart Hermes.

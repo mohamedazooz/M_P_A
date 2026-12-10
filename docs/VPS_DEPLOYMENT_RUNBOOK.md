@@ -111,12 +111,13 @@ docker compose -f compose.yaml --env-file ../.env \
 docker compose -f compose.yaml --env-file ../.env ps
 ```
 
-Hermes, Control Plane, DBOS/task worker, PostgreSQL, MCP bridge, OpenHands, web UI and outbound notifier should remain running with restart policies and health checks. The Mini App is served at the existing /agents/ route; its Telegram menu button must be set to that exact HTTPS URL after health checks pass.
+Hermes, Control Plane, DBOS/task worker, PostgreSQL, MCP bridge, OpenHands, Playwright MCP, Langfuse, web UI and outbound notifier should remain running with restart policies and health checks. The Mini App is served at the existing /agents/ route; its Telegram menu button must be set to that exact HTTPS URL after health checks pass.
 
-The `evidence` profile is intentionally NOT part of the automated deploy: the `intiligence-mcp` service builds from an external checkout (`/opt/mpa/intiligence-mcp`) that the release archive does not contain. To run it, clone that repository next to this checkout and start it manually:
+The `intiligence-mcp` service builds from a sibling checkout (`/opt/mpa/intiligence-mcp`) that the release archive does not contain, using that repository's own Dockerfile. It is in both the `assistant` and `evidence` profiles because Hermes registers it unconditionally, so a plain `--profile assistant` deploy starts it. The Deploy to VPS workflow clones or fast-forward-updates both sibling checkouts (`openhands-sdk` and `intiligence-mcp`) before building; a legacy partial intiligence copy (no `.git`) is moved to `/opt/mpa/backups/intiligence-partial-<timestamp>` and replaced with a fresh clone. Manual equivalent:
 
 ```bash
-git clone <intiligence-mcp-repository-url> /opt/mpa/intiligence-mcp
+git clone https://github.com/mohamedazooz/intiligence-mcp.git /opt/mpa/intiligence-mcp
+git clone https://github.com/OpenHands/software-agent-sdk.git /opt/mpa/openhands-sdk
 cd /opt/mpa/M_P_A/infra
 docker compose -f compose.yaml --env-file ../.env --profile evidence up -d --build intiligence-mcp
 ```

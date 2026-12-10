@@ -23,3 +23,9 @@ artifacts/
 # Local credentials and private keys
 secrets/
 *.pem
+
+# Local scratch listings / captured test logs (contain absolute local paths)
+_files.txt
+_filelist.txt
+_tracked.txt
+services/*/_test*.txt
