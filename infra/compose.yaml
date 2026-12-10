@@ -266,7 +266,7 @@ services:
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
-      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse"
+      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse,api.telegram.org,api.openrouter.ai"
     volumes:
       - hermes_data:/opt/data
       - ./hermes/config.yaml:/opt/mpa-config/config.yaml:ro

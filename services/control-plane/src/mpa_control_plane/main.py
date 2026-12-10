@@ -22,6 +22,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
 from .database import SessionLocal, dispose_database, engine, get_db_session
+from .db_init import init as init_db_schema
 from .model_roles import ensure_model_roles, get_model_role
 from .agent_profiles import ensure_agent_profiles, get_mode_agent
 from .models import AgentModeSetting, AgentProfile, AgentSkill, ModelRoleSetting
@@ -60,6 +61,7 @@ def _ensure_model_role_columns(sync_connection) -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    await init_db_schema()
     async with engine.begin() as connection:
         await connection.run_sync(ModelRoleSetting.__table__.create, checkfirst=True)
         await connection.run_sync(_ensure_model_role_columns)
