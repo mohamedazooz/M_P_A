@@ -8,5 +8,5 @@ FROM nousresearch/hermes-agent:latest
 
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 USER root
-RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache "scrapling[all]" fastembed \
+RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache "scrapling[all]" fastembed exa-py \
     && /opt/hermes/.venv/bin/scrapling install

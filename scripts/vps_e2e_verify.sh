@@ -44,7 +44,7 @@ CONTAINERS=$(docker compose -f compose.yaml -f compose.hardened.yaml \
 echo "$CONTAINERS"
 
 # Verify key containers are running
-for svc in mpa-postgres mpa-control-plane mpa-web mpa-telegram-dashboard mpa-langfuse mpa-hermes mpa-mcp-bridge mpa-task-worker mpa-openhands-server mpa-docker-socket-proxy mpa-intiligence-mcp mpa-playwright-mcp mpa-research-egress-proxy mpa-db-backup; do
+for svc in mpa-postgres mpa-control-plane mpa-web mpa-telegram-notifier mpa-langfuse mpa-hermes mpa-hermes-mcp-bridge mpa-task-worker mpa-openhands-server mpa-docker-socket-proxy mpa-intiligence-mcp mpa-playwright-mcp mpa-research-egress-proxy mpa-db-backup; do
   if docker ps --format '{{.Names}}' | grep -q "^${svc}$"; then
     STATUS=$(docker inspect -f '{{.State.Status}}' "${svc}" 2>/dev/null || echo "unknown")
     HEALTH=$(docker inspect -f '{{.State.Health.Status}}' "${svc}" 2>/dev/null || echo "no-healthcheck")
@@ -305,7 +305,7 @@ fi
 info "7. Telegram Dashboard Webhook E2E"
 
 # Check dashboard logs for webhook registration
-DASHBOARD_LOGS=$(docker logs mpa-telegram-dashboard --tail 40 2>/dev/null || echo "")
+DASHBOARD_LOGS=$(docker logs mpa-telegram-notifier --tail 40 2>/dev/null || echo "")
 if echo "${DASHBOARD_LOGS}" | grep -q "Webhook set to"; then
   pass "Telegram dashboard: webhook registered (found in logs)"
   echo "${DASHBOARD_LOGS}" | grep "Webhook set to" | tail -1
@@ -316,7 +316,7 @@ fi
 
 # Check Telegram getWebhookInfo (requires bot token)
 if [[ -f /opt/mpa/M_P_A/.env ]]; then
-  DASH_BOT_TOKEN=$(grep '^TELEGRAM_DASHBOARD_BOT_TOKEN=' /opt/mpa/M_P_A/.env | cut -d'=' -f2)
+  DASH_BOT_TOKEN=$(grep '^TELEGRAM_BOT_TOKEN=' /opt/mpa/M_P_A/.env | cut -d'=' -f2)
   if [[ -n "${DASH_BOT_TOKEN}" && "${DASH_BOT_TOKEN}" != "<FILL:"* ]]; then
     WEBHOOK_INFO=$(curl -fsS "https://api.telegram.org/bot${DASH_BOT_TOKEN}/getWebhookInfo" 2>/dev/null || echo '{}')
     WEBHOOK_URL=$(echo "${WEBHOOK_INFO}" | jq -r '.result.url // "none"')
@@ -332,7 +332,7 @@ if [[ -f /opt/mpa/M_P_A/.env ]]; then
       fail "Telegram getWebhookInfo: unexpected response"
     fi
   else
-    warn "TELEGRAM_DASHBOARD_BOT_TOKEN not configured — skipping getWebhookInfo"
+    warn "TELEGRAM_BOT_TOKEN not configured — skipping getWebhookInfo"
   fi
 fi
 
