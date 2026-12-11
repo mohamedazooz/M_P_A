@@ -25,6 +25,7 @@ async def test_integrations_status_returns_only_readiness_flags(monkeypatch):
             n8n_mcp_api_key=SecretStr("n8n-test"),
             openrouter_api_key=SecretStr("or-test"),
             gemini_api_key=SecretStr(""),
+            groq_api_key=SecretStr("groq-test"),
             hf_token=SecretStr("hf-test"),
         ),
     )
@@ -52,6 +53,7 @@ async def test_integrations_status_returns_only_readiness_flags(monkeypatch):
     assert payload["providers"] == {
         "openrouter": True,
         "gemini": False,
+        "groq": True,
         "huggingface": True,
     }
     assert "n8n-test" not in response.text

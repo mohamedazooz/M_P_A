@@ -96,6 +96,7 @@ async def test_hermes_run_persists_user_message_for_backend_session(monkeypatch)
         lambda: SimpleNamespace(
             openrouter_api_key=SecretStr("synthetic-openrouter-key"),
             gemini_api_key=SecretStr("synthetic-gemini-key"),
+            groq_api_key=SecretStr("synthetic-groq-key"),
             hf_token=SecretStr("synthetic-hf-token"),
         ),
     )

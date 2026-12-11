@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import os
 from contextlib import asynccontextmanager
 import re
@@ -236,6 +238,7 @@ async def system_status(
         "integrations": {
             "openrouter": bool(settings.openrouter_api_key.get_secret_value()),
             "gemini": bool(settings.gemini_api_key.get_secret_value()),
+            "groq": bool(settings.groq_api_key.get_secret_value()),
             "huggingface": bool(settings.hf_token.get_secret_value()),
             "kaggle": bool(settings.kaggle_api_token.get_secret_value()),
             "n8n": bool(settings.n8n_mcp_server_url.strip() and settings.n8n_mcp_api_key.get_secret_value()),
@@ -776,6 +779,214 @@ async def create_elevenlabs_conversation_token(
     return result
 
 
+class VoiceSynthesizeRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=4000)
+
+
+def _voice_service_headers() -> dict[str, str]:
+    token = get_settings().api_token.get_secret_value().strip()
+    return {"X-Api-Token": token} if token else {}
+
+
+def _split_voice_sentences(text: str) -> list[str]:
+    parts = [p.strip() for p in re.split(r"(?<=[.!؟?؛])\s+", text.strip()) if p.strip()]
+    sentences: list[str] = []
+    for part in parts:
+        while len(part) > 160:
+            cut = part.rfind(" ", 0, 160)
+            if cut <= 0:
+                cut = 160
+            sentences.append(part[:cut].strip())
+            part = part[cut:].strip()
+        if part:
+            sentences.append(part)
+    return sentences
+
+
+@app.post("/v1/voice/transcribe", tags=["voice"])
+async def transcribe_voice(
+    request: Request,
+    response: Response,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> dict[str, Any]:
+    """Transcribe one WAV voice turn via the free self-hosted voice service."""
+    data = await request.body()
+    if len(data) > 12 * 1024 * 1024:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_TOO_LARGE,
+            detail="Voice audio is too large",
+        )
+    if len(data) < 1000:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Voice audio is empty",
+        )
+    voice_url = get_settings().voice_service_url.rstrip("/")
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=5.0)) as client:
+            upstream = await client.post(
+                f"{voice_url}/transcribe",
+                content=data,
+                headers={**_voice_service_headers(), "Content-Type": "audio/wav"},
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Free voice service is unavailable",
+        ) from exc
+    if upstream.status_code != 200:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Transcription failed ({upstream.status_code})",
+        )
+    response.headers["Cache-Control"] = "no-store, private"
+    return upstream.json()
+
+
+@app.post("/v1/voice/synthesize", tags=["voice"])
+async def synthesize_voice(
+    payload: VoiceSynthesizeRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> StreamingResponse:
+    """Stream free TTS audio sentence-by-sentence as NDJSON base64 chunks."""
+    voice_url = get_settings().voice_service_url.rstrip("/")
+    headers = _voice_service_headers()
+    sentences = _split_voice_sentences(payload.text)
+
+    async def stream() -> AsyncIterator[str]:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
+            for sentence in sentences:
+                try:
+                    upstream = await client.post(
+                        f"{voice_url}/synthesize",
+                        json={"text": sentence},
+                        headers=headers,
+                    )
+                except httpx.HTTPError:
+                    yield json.dumps({"error": "Free voice service is unavailable"}) + "\n"
+                    return
+                if upstream.status_code != 200:
+                    yield json.dumps(
+                        {"error": f"Voice synthesis failed ({upstream.status_code})"}
+                    ) + "\n"
+                    return
+                yield json.dumps(
+                    {
+                        "text": sentence,
+                        "audio_base64": base64.b64encode(upstream.content).decode("ascii"),
+                    }
+                ) + "\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
+class VoiceChatMessage(BaseModel):
+    role: str = Field(pattern=r"^(user|model|assistant)$")
+    text: str = Field(min_length=1, max_length=2000)
+
+
+class VoiceChatRequest(BaseModel):
+    messages: list[VoiceChatMessage] = Field(min_length=1, max_length=20)
+
+
+_VOICE_CHAT_SYSTEM = (
+    "أنتِ ليلى، مساعدة صوتية شخصية تتحدث بالعربي المصري الطبيعي. "
+    "ردودك قصيرة ومناسبة للكلام المنطوق: جملة أو جملتان غالبًا، "
+    "من غير Markdown أو قوائم أو رموز، لأن ردك سيُقرأ بصوت عالٍ. "
+    "إذا طُلب منك فعل معقد في المشاريع أو المهام، قولي إنك ستجهزينه "
+    "وتتابعينه من لوحة التحكم، ولا تدّعي أنك نفذتِه الآن."
+)
+
+
+@app.post("/v1/voice/chat", tags=["voice"])
+async def voice_chat(
+    payload: VoiceChatRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+) -> StreamingResponse:
+    """Stream a fast Gemini answer as NDJSON deltas for live voice playback."""
+    api_key = get_settings().gemini_api_key.get_secret_value().strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Fast voice chat is not configured",
+        )
+    contents: list[dict[str, Any]] = []
+    for message in payload.messages:
+        contents.append(
+            {
+                "role": "model" if message.role in ("model", "assistant") else "user",
+                "parts": [{"text": message.text}],
+            }
+        )
+    while contents and contents[0]["role"] != "user":
+        contents.pop(0)
+    if not contents:
+        raise HTTPException(status_code=422, detail="Voice chat needs a user message")
+    body = {
+        "systemInstruction": {"parts": [{"text": _VOICE_CHAT_SYSTEM}]},
+        "contents": contents,
+        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 600},
+    }
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        "gemini-2.5-flash:streamGenerateContent?alt=sse"
+    )
+
+    async def stream() -> AsyncIterator[str]:
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(120.0, connect=5.0)
+            ) as client:
+                async with client.stream(
+                    "POST",
+                    url,
+                    json=body,
+                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
+                ) as upstream:
+                    if upstream.status_code != 200:
+                        await upstream.aread()
+                        yield json.dumps(
+                            {"error": f"Voice chat failed ({upstream.status_code})"}
+                        ) + "\n"
+                        return
+                    async for line in upstream.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if not data or data == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(data)
+                        except ValueError:
+                            continue
+                        if not isinstance(obj, dict):
+                            continue
+                        parts = (
+                            obj.get("candidates", [{}])[0]
+                            .get("content", {})
+                            .get("parts", [])
+                        )
+                        delta = "".join(
+                            part.get("text", "") for part in parts if isinstance(part, dict)
+                        )
+                        if delta:
+                            yield json.dumps({"delta": delta}, ensure_ascii=False) + "\n"
+        except httpx.HTTPError:
+            yield json.dumps({"error": "Voice chat service is unavailable"}) + "\n"
+            return
+        yield json.dumps({"done": True}) + "\n"
+
+    return StreamingResponse(
+        stream(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-store, private"},
+    )
+
+
 @app.post("/v1/hermes/runs", tags=["hermes"])
 async def start_hermes_run(
     payload: HermesRunRequest,
@@ -794,6 +1005,8 @@ async def start_hermes_run(
         raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured on the server.")
     if role.provider == "gemini" and not provider_settings.gemini_api_key.get_secret_value():
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured on the server.")
+    if role.provider == "groq" and not provider_settings.groq_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the server.")
     if role.provider == "huggingface" and not provider_settings.hf_token.get_secret_value():
         raise HTTPException(status_code=503, detail="HF_TOKEN is not configured on the server.")
     if not role.provider or not role.model:

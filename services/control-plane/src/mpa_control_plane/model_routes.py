@@ -15,7 +15,7 @@ from .database import get_db_session
 from .model_roles import ROLE_LABELS, get_model_role, list_model_roles, model_role_view
 
 router = APIRouter()
-ProviderName = Literal["openrouter", "gemini", "huggingface"]
+ProviderName = Literal["openrouter", "gemini", "groq", "huggingface"]
 
 
 class ModelRoleUpdate(BaseModel):
@@ -65,6 +65,7 @@ async def provider_readiness(
         "providers": {
             "openrouter": {"configured": bool(settings.openrouter_api_key.get_secret_value())},
             "gemini": {"configured": bool(settings.gemini_api_key.get_secret_value())},
+            "groq": {"configured": bool(settings.groq_api_key.get_secret_value())},
             "huggingface": {"configured": bool(settings.hf_token.get_secret_value())},
         },
     }
@@ -92,6 +93,15 @@ async def model_catalog(
             )
         url = "https://generativelanguage.googleapis.com/v1beta/models"
         headers = {"x-goog-api-key": api_key}
+    elif provider == "groq":
+        api_key = settings.groq_api_key.get_secret_value()
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GROQ_API_KEY is not configured on the server",
+            )
+        url = "https://api.groq.com/openai/v1/models"
+        headers = {"Authorization": "Bearer " + api_key}
     else:
         api_key = settings.hf_token.get_secret_value()
         if not api_key:
@@ -118,7 +128,7 @@ async def model_catalog(
             detail=f"{provider} model catalog is temporarily unavailable",
         ) from exc
 
-    entries = payload.get("data", []) if provider in {"openrouter", "huggingface"} else payload.get("models", [])
+    entries = payload.get("data", []) if provider in {"openrouter", "groq", "huggingface"} else payload.get("models", [])
     models: list[dict[str, Any]] = []
     for item in entries:
         if not isinstance(item, dict):
@@ -143,6 +153,17 @@ async def model_catalog(
             model_id = raw_name.removeprefix("models/")
             name = str(item.get("displayName") or model_id)
             context_length = item.get("inputTokenLimit")
+            supported = ["tools", "tool_choice"]
+            prompt_price = None
+            completion_price = None
+        elif provider == "groq":
+            if item.get("active") is False:
+                continue
+            model_id = item.get("id")
+            if not isinstance(model_id, str) or not model_id.strip():
+                continue
+            name = str(item.get("owned_by") or model_id)
+            context_length = item.get("context_window") or item.get("max_context_tokens")
             supported = ["tools", "tool_choice"]
             prompt_price = None
             completion_price = None
@@ -325,6 +346,61 @@ async def test_model_role(
             "total_tokens": usage.get("totalTokenCount"),
         }
         provider_used = "google"
+
+    elif model.provider == "groq":
+        api_key = settings.groq_api_key.get_secret_value()
+        if not api_key:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GROQ_API_KEY is not configured on the server",
+            )
+        body = {
+            "model": model.model,
+            "messages": [{"role": "user", "content": "Call mpa_model_probe with ok=true."}],
+            "tools": [{
+                "type": "function",
+                "function": {
+                    "name": "mpa_model_probe",
+                    "description": "Connectivity test function.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"ok": {"type": "boolean"}},
+                        "required": ["ok"],
+                        "additionalProperties": False,
+                    },
+                },
+            }],
+            "tool_choice": {"type": "function", "function": {"name": "mpa_model_probe"}},
+            "max_tokens": 64,
+            "temperature": 0,
+        }
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(35.0, connect=6.0)) as client:
+                response = await client.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={
+                        "Authorization": "Bearer " + api_key,
+                        "Content-Type": "application/json",
+                    },
+                    json=body,
+                )
+                response.raise_for_status()
+                result = response.json()
+        except httpx.HTTPStatusError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Groq rejected this model's tool-calling test",
+            ) from exc
+        except (httpx.HTTPError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Groq model test failed or timed out",
+            ) from exc
+        choices = result.get("choices") or []
+        message = choices[0].get("message", {}) if choices else {}
+        tool_calling = bool(message.get("tool_calls"))
+        provider_used = "groq"
+        usage = result.get("usage") or {}
 
     elif model.provider == "huggingface":
         api_key = settings.hf_token.get_secret_value()

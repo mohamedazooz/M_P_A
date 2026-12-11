@@ -57,6 +57,7 @@ def test_healthz_exposes_only_non_secret_readiness(monkeypatch: pytest.MonkeyPat
         openhands_llm_api_key=SecretStr(""),
         openrouter_api_key=SecretStr(""),
         gemini_api_key=SecretStr(""),
+        groq_api_key=SecretStr(""),
         hf_token=SecretStr("private-hf-key-never-returned"),
         github_app_id="",
         github_app_installation_id="",
@@ -78,5 +79,6 @@ def test_healthz_exposes_only_non_secret_readiness(monkeypatch: pytest.MonkeyPat
     assert body["model_configured"] is True
     assert body["model_providers"]["huggingface"] is True
     assert body["model_providers"]["openrouter"] is False
+    assert body["model_providers"]["groq"] is False
     assert body["github_app_configured"] is False
     assert "private-hf-key-never-returned" not in response.text

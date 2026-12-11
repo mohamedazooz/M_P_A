@@ -149,6 +149,7 @@ async def test_provider_readiness_reports_openrouter_gemini_and_huggingface(monk
         lambda: SimpleNamespace(
             openrouter_api_key=SecretStr("or-test"),
             gemini_api_key=SecretStr("gem-test"),
+            groq_api_key=SecretStr("groq-test"),
             hf_token=SecretStr("hf-test"),
         ),
     )
@@ -161,5 +162,6 @@ async def test_provider_readiness_reports_openrouter_gemini_and_huggingface(monk
     assert response.json()["providers"] == {
         "openrouter": {"configured": True},
         "gemini": {"configured": True},
+        "groq": {"configured": True},
         "huggingface": {"configured": True},
     }

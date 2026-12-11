@@ -162,10 +162,12 @@ services:
       MPA_TASK_DISPATCHER_URL: "http://task-worker:8091"
       MPA_ARTIFACTS_ROOT: "/workspace/artifacts"
       MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
+      MPA_VOICE_SERVICE_URL: "http://voice:8093"
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
       MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       HF_TOKEN: ${HF_TOKEN:-}
       KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
@@ -193,6 +195,8 @@ services:
         condition: service_healthy
       task-worker:
         condition: service_healthy
+      voice:
+        condition: service_started
     volumes:
       - ${MPA_ARTIFACTS_HOST_ROOT:?Set MPA_ARTIFACTS_HOST_ROOT in .env}:/workspace/artifacts:ro
       - ../.env:/workspace/.env
@@ -206,6 +210,41 @@ services:
       start_period: 20s
     cpus: 0.25
     mem_limit: 256m
+
+  voice:
+    build:
+      context: ..
+      dockerfile: services/voice/Dockerfile
+    container_name: mpa-voice
+    profiles: ["assistant"]
+    restart: unless-stopped
+    environment:
+      VOICE_API_TOKEN: ${MPA_API_TOKEN:-}
+      WHISPER_MODEL: ${MPA_WHISPER_MODEL:-small}
+      WHISPER_COMPUTE_TYPE: int8
+      WHISPER_CPU_THREADS: "2"
+      PIPER_MODEL_URL: ${MPA_PIPER_MODEL_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
+      VOICE_MODEL_DIR: "/models"
+    volumes:
+      - voice_models:/models
+    tmpfs:
+      - /tmp
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    networks:
+      - default
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8093/healthz', timeout=10)"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 240s
+    cpus: 1.75
+    mem_limit: 1536m
 
   mcp-bridge:
     build:
@@ -256,6 +295,7 @@ services:
       MPA_HERMES_MCP_TOKEN: ${MPA_HERMES_MCP_TOKEN:?Set MPA_HERMES_MCP_TOKEN in .env}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       EXA_API_KEY: ${EXA_API_KEY:-}
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
       N8N_MCP_SERVER_URL: ${N8N_MCP_SERVER_URL:-}
@@ -268,7 +308,7 @@ services:
       GATEWAY_ALLOW_ALL_USERS: "false"
       HTTP_PROXY: "http://research-egress-proxy:3128"
       HTTPS_PROXY: "http://research-egress-proxy:3128"
-      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse,api.telegram.org,api.openrouter.ai"
+      NO_PROXY: "localhost,127.0.0.1,control-plane,mcp-bridge,intiligence-mcp,playwright-mcp,openhands,task-worker,postgres,langfuse,api.telegram.org,api.openrouter.ai,api.groq.com,generativelanguage.googleapis.com"
     volumes:
       - hermes_data:/opt/data
       - ./hermes/config.yaml:/opt/mpa-config/config.yaml:ro
@@ -374,6 +414,8 @@ services:
       OPENHANDS_LLM_MODEL: ${OPENHANDS_LLM_MODEL:-openrouter/particle-ai/particle-1:free}
       OPENHANDS_LLM_API_KEY: ${OPENROUTER_API_KEY:-${OPENHANDS_LLM_API_KEY:-}}
       OPENHANDS_LLM_BASE_URL: ${OPENHANDS_LLM_BASE_URL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
       HF_TOKEN: ${HF_TOKEN:-}
       KAGGLE_API_TOKEN: ${KAGGLE_API_TOKEN:-}
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
@@ -533,6 +575,7 @@ networks:
   research_egress: {}
 
 volumes:
+  voice_models:
   mpa_postgres_data:
   hermes_data:
   openhands_data:

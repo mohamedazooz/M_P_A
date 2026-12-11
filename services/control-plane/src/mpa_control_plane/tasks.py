@@ -63,6 +63,8 @@ async def _dispatch_task(task: Task, project: Project, session: AsyncSession) ->
         raise HTTPException(status_code=503, detail="OPENROUTER_API_KEY is not configured on the server.")
     if coding_role.provider == "gemini" and not provider_settings.gemini_api_key.get_secret_value():
         raise HTTPException(status_code=503, detail="GEMINI_API_KEY is not configured on the server.")
+    if coding_role.provider == "groq" and not provider_settings.groq_api_key.get_secret_value():
+        raise HTTPException(status_code=503, detail="GROQ_API_KEY is not configured on the server.")
     if coding_role.provider == "huggingface" and not provider_settings.hf_token.get_secret_value():
         raise HTTPException(status_code=503, detail="HF_TOKEN is not configured on the server.")
     payload["llm_model"] = coding_role.model

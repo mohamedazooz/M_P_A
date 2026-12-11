@@ -26,6 +26,7 @@ _SECRET_PATTERNS = (
     re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{20,}\b"),
     re.compile(
         r"(?im)^\s*(?:OPENAI_API_KEY|OPENROUTER_API_KEY|ANTHROPIC_API_KEY|"
+        r"GEMINI_API_KEY|GROQ_API_KEY|"
         r"GITHUB_TOKEN|GITHUB_APP_PRIVATE_KEY|AWS_SECRET_ACCESS_KEY|"
         r"SLACK_TOKEN|STRIPE_SECRET_KEY)\s*[:=]\s*['\"]?"
         r"(?!\$\{|your[-_]|replace[-_]|change[-_]|example|placeholder|<)"

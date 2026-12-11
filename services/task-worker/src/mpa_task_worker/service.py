@@ -107,12 +107,14 @@ async def healthz():
         "model_configured": bool(
             settings.openrouter_api_key.get_secret_value()
             or settings.gemini_api_key.get_secret_value()
+            or settings.groq_api_key.get_secret_value()
             or settings.hf_token.get_secret_value()
             or settings.openhands_llm_api_key.get_secret_value()
         ),
         "model_providers": {
             "openrouter": bool(settings.openrouter_api_key.get_secret_value() or settings.openhands_llm_api_key.get_secret_value()),
             "gemini": bool(settings.gemini_api_key.get_secret_value()),
+            "groq": bool(settings.groq_api_key.get_secret_value()),
             "huggingface": bool(settings.hf_token.get_secret_value()),
         },
         "github_app_configured": bool(

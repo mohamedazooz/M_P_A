@@ -64,6 +64,7 @@ async def integrations_status(
     result["providers"] = {
         "openrouter": bool(settings.openrouter_api_key.get_secret_value()),
         "gemini": bool(settings.gemini_api_key.get_secret_value()),
+        "groq": bool(settings.groq_api_key.get_secret_value()),
         "huggingface": bool(settings.hf_token.get_secret_value()),
     }
     return result

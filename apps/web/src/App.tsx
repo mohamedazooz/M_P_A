@@ -3,7 +3,7 @@ import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import ArchitectureMap from "./ArchitectureMap";
-import ElevenLabsVoice from "./ElevenLabsVoice";
+
 import { VoiceMiniApp } from "./components/VoiceMiniApp";
 import {
   Activity,
@@ -54,7 +54,7 @@ type TaskArtifact = { task_id: string; project_slug?: string; final_response?: s
 type HermesRunHistory = { run_id: string; status: string; created_at: string; project_slug: string };
 type ChatSession = { id: string; title: string; project_slug: string; updated_at: string; transcript: TranscriptItem[]; run_history: HermesRunHistory[] };
 type ModelRoleName = "chat" | "inspection" | "planning" | "coding" | "review";
-type ModelProvider = "" | "openrouter" | "gemini" | "huggingface";
+type ModelProvider = "" | "openrouter" | "gemini" | "groq" | "huggingface";
 type AgentModeName = "chat" | "plan_execute";
 type AgentProfileRow = { id: string; name: string; description: string; instructions: string; model_role: ModelRoleName; capabilities: string[]; enabled: boolean; updated_at?: string | null };
 type SkillRow = { id: string; name: string; description: string; instructions: string; mode: "both" | "chat" | "plan_execute"; enabled: boolean; updated_at?: string | null };
@@ -62,14 +62,17 @@ type IntegrationStatus = { kaggle_configured: boolean; huggingface_configured: b
 type AgentModeRow = { mode: AgentModeName; label: string; agent_id: string; agent_name: string };
 type AgentConfig = { profiles: AgentProfileRow[]; modes: Record<AgentModeName, AgentModeRow> };
 type ModelRoleRow = { role: ModelRoleName; label: string; provider: ModelProvider; model: string; reasoning_effort: "none" | "minimal" | "low" | "medium" | "high" | "xhigh"; configured: boolean; updated_at?: string | null };
-type ProviderReadiness = { openrouter: { configured: boolean }; gemini: { configured: boolean }; huggingface: { configured: boolean } };
+type ProviderReadiness = { openrouter: { configured: boolean }; gemini: { configured: boolean }; groq: { configured: boolean }; huggingface: { configured: boolean } };
 type ModelCatalogEntry = { id: string; name: string; context_length?: number; prompt_price_per_token?: string; completion_price_per_token?: string; supported_parameters?: string[] };
 type ModelPreset = { provider: Exclude<ModelProvider, "">; id: string; label: string; tier: "free" | "paid"; disabled?: boolean; reason?: string };
 
 const MODEL_PRESETS: ModelPreset[] = [
-  { provider: "gemini", id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (FREE · Recommended)", tier: "free" },
-  { provider: "gemini", id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash-Lite (FREE · Fast)", tier: "free" },
-  { provider: "gemini", id: "gemini-2.5-pro", label: "Gemini 2.5 Pro (FREE Tier · Reasoning)", tier: "free" },
+  { provider: "gemini", id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite (FREE · 500 req/day · Recommended)", tier: "free" },
+  { provider: "gemini", id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen (FREE · 20 req/day · Strong)", tier: "free" },
+  { provider: "gemini", id: "gemini-3.8-flash", label: "Gemini 3.8 Flash (FREE · 20 req/day)", tier: "free" },
+  { provider: "groq", id: "openai/gpt-oss-120b", label: "Groq GPT-OSS 120B (FREE · 1,000 req/day · Tools)", tier: "free" },
+  { provider: "groq", id: "openai/gpt-oss-20b", label: "Groq GPT-OSS 20B (FREE · Fast · Tools)", tier: "free" },
+  { provider: "groq", id: "qwen/qwen3.8-27b", label: "Groq Qwen3.8 27B (FREE · 1,000 req/day)", tier: "free" },
   { provider: "openrouter", id: "nvidia/nemotron-3.5-lightning:free", label: "Nemotron 3.5 Lightning (FREE · Tools)", tier: "free" },
   { provider: "openrouter", id: "google/gemma-4-31b-it:free", label: "Gemma 4 31B (FREE · Tools)", tier: "free" },
   { provider: "openrouter", id: "nvidia/nemotron-3-ultra-550b-a55b:free", label: "Nemotron 3 Ultra 550B (FREE · Tools)", tier: "free" },
@@ -184,7 +187,8 @@ export default function App() {
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
-  const [elevenLabsActive, setElevenLabsActive] = useState(false);
+  const [elevenLabsActive, setElevenLabsActive] = useState(false),
+  const useSpeechVoiceApi = useSpeechVoice(apiUrl, csrf);
   const [busy, setBusy] = useState(false);
   const [activeSessionRuns, setActiveSessionRuns] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -1634,6 +1638,10 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                     {providerReadiness?.gemini.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
                     Google key {providerReadiness?.gemini.configured ? "configured" : "not configured"}
                   </span>
+                  <span className={providerReadiness?.groq.configured ? "provider-ready" : "provider-missing"}>
+                    {providerReadiness?.groq.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
+                    Groq key {providerReadiness?.groq.configured ? "configured" : "not configured"}
+                  </span>
                   <span className={providerReadiness?.huggingface.configured ? "provider-ready" : "provider-missing"}>
                     {providerReadiness?.huggingface.configured ? <CheckCircle2 size={13} /> : <AlertCircle size={13} />}
                     Hugging Face token {providerReadiness?.huggingface.configured ? "configured" : "not configured"}
@@ -1725,6 +1733,9 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                     <option value="gemini" disabled={providerReadiness ? !providerReadiness.gemini.configured : false}>
                       Google Gemini {providerReadiness && !providerReadiness.gemini.configured ? "(Disabled · Not configured)" : "(Free & Paid)"}
                     </option>
+                    <option value="groq" disabled={providerReadiness ? !providerReadiness.groq.configured : false}>
+                      Groq {providerReadiness && !providerReadiness.groq.configured ? "(Disabled · Not configured)" : "(Free tier · 1,000 req/day)"}
+                    </option>
                     <option value="openrouter" disabled={providerReadiness ? !providerReadiness.openrouter.configured : false}>
                       OpenRouter {providerReadiness && !providerReadiness.openrouter.configured ? "(Disabled · Not configured)" : "(Free & Paid)"}
                     </option>
@@ -1733,8 +1744,8 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                     </option>
                   </select>
                   <label htmlFor={"model-" + role.role}>Model ID</label>
-                  <input id={"model-" + role.role} value={role.model} onChange={(event) => updateModelDraft(role.role, "model", event.target.value)} spellCheck={false} autoComplete="off" placeholder={role.provider === "huggingface" ? "e.g. deepseek-ai/DeepSeek-V4.1-Flash" : role.provider === "gemini" ? "e.g. gemini-2.5-flash" : role.provider === "openrouter" ? "e.g. deepseek/deepseek-v4.1-flash" : "Choose provider first"} />
-                  <button className="ghost model-browse-button" type="button" disabled={!role.provider} onClick={() => { setCatalogTargetRole(role.role); setModelCatalog([]); setModelCatalogQuery(""); }}>Browse {role.provider === "gemini" ? "Google Gemini" : role.provider === "openrouter" ? "OpenRouter" : "Hugging Face"} models</button>
+                  <input id={"model-" + role.role} value={role.model} onChange={(event) => updateModelDraft(role.role, "model", event.target.value)} spellCheck={false} autoComplete="off" placeholder={role.provider === "huggingface" ? "e.g. deepseek-ai/DeepSeek-V4.1-Flash" : role.provider === "gemini" ? "e.g. gemini-3.5-flash-lite" : role.provider === "groq" ? "e.g. openai/gpt-oss-120b" : role.provider === "openrouter" ? "e.g. deepseek/deepseek-v4.1-flash" : "Choose provider first"} />
+                  <button className="ghost model-browse-button" type="button" disabled={!role.provider} onClick={() => { setCatalogTargetRole(role.role); setModelCatalog([]); setModelCatalogQuery(""); }}>Browse {role.provider === "gemini" ? "Google Gemini" : role.provider === "groq" ? "Groq" : role.provider === "openrouter" ? "OpenRouter" : "Hugging Face"} models</button>
                   <label htmlFor={"reasoning-" + role.role}>Reasoning effort</label>
                   <select id={"reasoning-" + role.role} value={role.reasoning_effort} onChange={(event) => updateModelDraft(role.role, "reasoning_effort", event.target.value)}>
                     {["none", "minimal", "low", "medium", "high", "xhigh"].map((value) => <option key={value} value={value}>{value}</option>)}

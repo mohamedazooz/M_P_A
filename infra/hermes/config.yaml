@@ -4,6 +4,10 @@ model:
   default: nvidia/nemotron-3.5-lightning:free
 
 fallback_providers:
+  - provider: groq
+    model: openai/gpt-oss-120b
+  - provider: gemini
+    model: gemini-3.5-flash-lite
   - provider: openrouter
     model: google/gemma-4-31b-it:free
   - provider: openrouter
@@ -16,6 +20,16 @@ providers:
     name: Hugging Face Inference Providers
     base_url: "https://router.huggingface.co/v1"
     key_env: HF_TOKEN
+    api_mode: chat_completions
+  gemini:
+    name: Google Gemini (OpenAI-compatible)
+    base_url: "https://generativelanguage.googleapis.com/v1beta/openai"
+    key_env: GEMINI_API_KEY
+    api_mode: chat_completions
+  groq:
+    name: Groq (OpenAI-compatible)
+    base_url: "https://api.groq.com/openai/v1"
+    key_env: GROQ_API_KEY
     api_mode: chat_completions
 
 delegation:

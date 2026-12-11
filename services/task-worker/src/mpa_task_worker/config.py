@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     )
     openrouter_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="OPENROUTER_API_KEY")
     gemini_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GEMINI_API_KEY")
+    groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GROQ_API_KEY")
     kaggle_api_token: SecretStr = Field(default=SecretStr(""), validation_alias="KAGGLE_API_TOKEN")
     hf_token: SecretStr = Field(default=SecretStr(""), validation_alias="HF_TOKEN")
     openhands_llm_api_key: SecretStr = Field(

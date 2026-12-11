@@ -35,6 +35,7 @@ _SECRET_ENV_NAMES = frozenset(
         "OPENROUTER_API_KEY",
         "OPENAI_API_KEY",
         "GEMINI_API_KEY",
+        "GROQ_API_KEY",
         "TELEGRAM_BOT_TOKEN",
         "TELEGRAM_ALLOWED_USERS",
         "LANGFUSE_PUBLIC_KEY",
@@ -407,6 +408,9 @@ class OpenHandsClient:
         if provider == "gemini":
             llm_key = settings.gemini_api_key.get_secret_value()
             llm_model = "gemini/" + selected_model
+        elif provider == "groq":
+            llm_key = settings.groq_api_key.get_secret_value()
+            llm_model = "groq/" + selected_model
         elif provider == "openrouter":
             llm_key = settings.openrouter_api_key.get_secret_value() or settings.openhands_llm_api_key.get_secret_value()
             llm_model = "openrouter/" + selected_model.removeprefix("openrouter/")
@@ -414,7 +418,7 @@ class OpenHandsClient:
             llm_key = settings.hf_token.get_secret_value()
             llm_model = "openai/" + selected_model.removeprefix("huggingface/")
         else:
-            raise RuntimeError("Select a Hugging Face model for the Coding role in M_P_A Settings.")
+            raise RuntimeError("Select a supported provider for the Coding role in M_P_A Settings.")
         if not llm_key:
             raise RuntimeError("The API key for the selected Coding provider is not configured on the server.")
         if not selected_model:
@@ -428,6 +432,8 @@ class OpenHandsClient:
         }
         if settings.openhands_llm_base_url and provider == "openrouter":
             llm["base_url"] = settings.openhands_llm_base_url
+        elif provider == "groq":
+            llm["base_url"] = "https://api.groq.com/openai/v1"
         elif provider == "huggingface":
             llm["base_url"] = "https://router.huggingface.co/v1"
         if payload.get("reasoning_effort") and payload["reasoning_effort"] != "none":

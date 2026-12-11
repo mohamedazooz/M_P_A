@@ -41,6 +41,7 @@ async def test_project_task_idempotency_and_worker_event(monkeypatch, tmp_path) 
             artifacts_root=tmp_path,
             openrouter_api_key=SecretStr("synthetic-openrouter-key"),
             gemini_api_key=SecretStr("synthetic-gemini-key"),
+            groq_api_key=SecretStr("synthetic-groq-key"),
             hf_token=SecretStr("synthetic-hf-token"),
         ),
     )

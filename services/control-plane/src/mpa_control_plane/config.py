@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     autonomy_mode: Literal["continuous", "ask_at_milestones", "ask_on_errors", "observe"] = Field(default="continuous", validation_alias="MPA_AUTONOMY_MODE")
     openrouter_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="OPENROUTER_API_KEY")
     gemini_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GEMINI_API_KEY")
+    groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GROQ_API_KEY")
     hf_token: SecretStr = Field(default=SecretStr(""), validation_alias="HF_TOKEN")
     n8n_mcp_server_url: str = Field(default="", validation_alias="N8N_MCP_SERVER_URL")
     n8n_mcp_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="N8N_MCP_API_KEY")
@@ -46,6 +47,7 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     task_dispatcher_url: str = "http://127.0.0.1:8091"
     mcp_bridge_url: str = Field(default="http://mcp-bridge:8092", validation_alias="MPA_MCP_BRIDGE_URL")
+    voice_service_url: str = Field(default="http://voice:8093", validation_alias="MPA_VOICE_SERVICE_URL")
     openhands_agent_server_url: str = Field(default="http://openhands:8000", validation_alias="OPENHANDS_AGENT_SERVER_URL")
     artifacts_root: Path = Path("/workspace/artifacts")
     env_file: Path = Field(default=Path("/workspace/.env"), validation_alias="MPA_ENV_FILE")

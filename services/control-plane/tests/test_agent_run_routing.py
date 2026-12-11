@@ -77,6 +77,7 @@ async def test_run_uses_selected_mode_agent_and_model(monkeypatch) -> None:
         lambda: SimpleNamespace(
             openrouter_api_key=SecretStr("synthetic-openrouter-key"),
             gemini_api_key=SecretStr("synthetic-gemini-key"),
+            groq_api_key=SecretStr("synthetic-groq-key"),
             hf_token=SecretStr("synthetic-hf-token"),
         ),
     )
