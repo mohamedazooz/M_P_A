@@ -12,6 +12,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 150
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -40,7 +41,7 @@ jobs:
             --exclude='apps/studio' \
             --exclude='*.bak' \
             -czf /tmp/mpa-release.tar.gz .
-          scp -i ~/.ssh/deploy_key /tmp/mpa-release.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/mpa-release.tar.gz"
+          scp -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o ConnectTimeout=30 /tmp/mpa-release.tar.gz "${VPS_USER}@${VPS_HOST}:/tmp/mpa-release.tar.gz"
           rm -f /tmp/mpa-release.tar.gz
 
       - name: Extract and rebuild Docker stack on VPS
@@ -48,7 +49,7 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh -i ~/.ssh/deploy_key "${VPS_USER}@${VPS_HOST}" '
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o ConnectTimeout=30 "${VPS_USER}@${VPS_HOST}" '
             set -euo pipefail
             mkdir -p /opt/mpa/M_P_A
             tar -xzf /tmp/mpa-release.tar.gz -C /opt/mpa/M_P_A
@@ -119,7 +120,7 @@ jobs:
           VPS_HOST: ${{ secrets.VPS_HOST }}
           VPS_USER: ${{ secrets.VPS_USER }}
         run: |
-          ssh -i ~/.ssh/deploy_key "${VPS_USER}@${VPS_HOST}" '
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o ConnectTimeout=30 "${VPS_USER}@${VPS_HOST}" '
             set -euo pipefail
             curl -fsS http://127.0.0.1:18080/healthz
             echo ""
