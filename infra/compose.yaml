@@ -326,7 +326,7 @@ services:
     command:
       - "sh"
       - "-c"
-      - "/opt/hermes/.venv/bin/python -P /opt/mpa-skills/mpa-tool-manager/scripts/sync_config.py && exec sleep infinity"
+      - "/opt/hermes/.venv/bin/python -P /opt/mpa-skills/mpa-tool-manager/scripts/sync_config.py && exec /opt/hermes/.venv/bin/hermes gateway run"
     networks:
       - default
       - research_internal
