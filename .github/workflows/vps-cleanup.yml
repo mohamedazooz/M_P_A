@@ -1,0 +1,59 @@
+name: VPS Cleanup
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [".github/workflows/vps-cleanup.yml"]
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Configure SSH key
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Report top disk consumers, prune images/cache, report again
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -o ServerAliveInterval=30 -o ServerAliveCountMax=10 -o ConnectTimeout=30 "${VPS_USER}@${VPS_HOST}" '
+            echo "===== BEFORE: DF ====="
+            df -h
+            echo "===== BEFORE: DOCKER SYSTEM DF ====="
+            docker system df
+            echo "===== TOP CONSUMERS: ROOT LEVEL ====="
+            du -xhd1 / 2>/dev/null | sort -hr | head -25
+            echo "===== TOP CONSUMERS: /var/lib/docker ====="
+            sudo -n du -xhd1 /var/lib/docker 2>/dev/null | sort -hr | head -20 || du -xhd1 /var/lib/docker 2>/dev/null | sort -hr | head -20
+            echo "===== TOP CONSUMERS: HOME + VAR WWW/LOG ====="
+            du -xhd2 /home 2>/dev/null | sort -hr | head -20
+            du -sh /var/www /var/log 2>/dev/null || true
+            echo "===== JOURNAL ====="
+            journalctl --disk-usage 2>/dev/null || true
+            echo "===== IMAGES BY SIZE (BEFORE) ====="
+            docker images --format "{{.Size}} {{.Repository}}:{{.Tag}} {{.ID}}" | sort -hr | head -35
+            echo "===== PRUNE: IMAGES ====="
+            docker image prune -af --filter until=24h
+            echo "===== PRUNE: BUILDER CACHE ====="
+            docker builder prune -af --filter until=24h
+            echo "===== AFTER: DF ====="
+            df -h
+            echo "===== AFTER: DOCKER SYSTEM DF ====="
+            docker system df
+            echo "===== IMAGES BY SIZE (AFTER) ====="
+            docker images --format "{{.Size}} {{.Repository}}:{{.Tag}} {{.ID}}" | sort -hr | head -35
+            echo "===== CONTAINERS STILL RUNNING ====="
+            docker ps --format "table {{.Names}}\t{{.Status}}"
+          '
