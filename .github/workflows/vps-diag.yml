@@ -1,0 +1,54 @@
+name: VPS Diagnostics
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure SSH key
+        env:
+          VPS_SSH_PRIVATE_KEY: ${{ secrets.VPS_SSH_PRIVATE_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Run diagnostics on VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+        run: |
+          ssh -i ~/.ssh/deploy_key "${VPS_USER}@${VPS_HOST}" '
+            echo "===== HOST ====="
+            hostname; uptime; free -h
+            echo "===== DISK ====="
+            df -h
+            echo "===== DOCKER DISK ====="
+            docker system df
+            echo "===== OPT/MPWA SIZES ====="
+            du -sh /opt/mpa/* 2>/dev/null | sort -h
+            sudo du -sh /var/lib/docker 2>/dev/null || du -sh /var/lib/docker 2>/dev/null || true
+            echo "===== CONTAINERS ====="
+            docker ps -a --format "table {{.Names}}\t{{.Status}}\t{{.Image}}"
+            echo "===== INSPECT RESTARTS/OOM ====="
+            for c in mpa-openhands-server mpa-task-worker mpa-hermes mpa-control-plane mpa-postgres mpa-hermes-mcp-bridge mpa-intiligence-mcp mpa-playwright-mcp mpa-voice mpa-docker-socket-proxy; do
+              docker inspect -f "$c status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}" "$c" 2>/dev/null || echo "$c MISSING"
+            done
+            echo "===== LOGS: openhands ====="
+            docker logs mpa-openhands-server --tail 60 2>&1
+            echo "===== LOGS: task-worker ====="
+            docker logs mpa-task-worker --tail 60 2>&1
+            echo "===== LOGS: hermes ====="
+            docker logs mpa-hermes --tail 60 2>&1
+            echo "===== KERNEL OOM (last) ====="
+            dmesg 2>/dev/null | grep -i "out of memory\|killed process" | tail -10 || true
+            sudo dmesg 2>/dev/null | grep -i "out of memory\|killed process" | tail -10 || true
+            echo "===== COMPOSE PS ====="
+            cd /opt/mpa/M_P_A/infra && docker compose -f compose.yaml -f compose.hardened.yaml --profile assistant --profile telegram --profile backups --profile observability ps 2>&1 | head -30
+          '
