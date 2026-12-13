@@ -89,6 +89,12 @@ jobs:
             df -h
             docker system df
             free -h
+            # Reclaim dangling images/build cache from previous attempts so
+            # builds do not fail on a nearly-full disk. Images referenced by
+            # running containers are kept.
+            docker image prune -af --filter until=24h || true
+            docker builder prune -af --filter until=24h || true
+            df -h
             python3 /opt/mpa/M_P_A/scripts/normalize_vps_host_paths.py /opt/mpa/M_P_A/.env
             mkdir -p /opt/mpa/projects /opt/mpa/artifacts /opt/mpa/backups /opt/mpa/secrets
             # The GitHub App private key is optional (PR publishing only); a
