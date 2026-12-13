@@ -51,6 +51,10 @@ jobs:
             docker buildx history ls 2>/dev/null | head -15 || true
             echo "===== TCP STATES ====="
             ss -tpn 2>/dev/null | head -25 || true
+            echo "===== MATCHED PROCESSES ====="
+            for p in compose buildkit git pip uv npm curl wget tar sshd; do echo "-- pgrep $p --"; pgrep -a -f $p | head -8; done
+            echo "===== PS BY START TIME (recent) ====="
+            ps -eo user,pid,etime,stat,comm --sort=etime | head -40
             echo "===== LOGS: openhands ====="
             docker logs mpa-openhands-server --tail 60 2>&1
             echo "===== LOGS: task-worker ====="
