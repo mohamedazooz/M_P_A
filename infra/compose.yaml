@@ -322,6 +322,12 @@ services:
         condition: service_healthy
     expose:
       - "8642"
+    healthcheck:
+      test: ["CMD", "/opt/hermes/.venv/bin/python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8642/health', timeout=10)"]
+      interval: 15s
+      timeout: 12s
+      retries: 10
+      start_period: 90s
     # Merge base config with any persistent custom MCP servers into the writable Hermes volume.
     command:
       - "sh"

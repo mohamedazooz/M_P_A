@@ -84,8 +84,17 @@ jobs:
               git clone --quiet --depth 1 https://github.com/mohamedazooz/intiligence-mcp.git /opt/mpa/intiligence-mcp
             fi
             cd /opt/mpa/M_P_A/infra
-            python3 /opt/mpa/M_P_A/scripts/normalize_vps_host_paths.py /opt/mpa/M_P_A/.env --check-github-key
+            python3 /opt/mpa/M_P_A/scripts/normalize_vps_host_paths.py /opt/mpa/M_P_A/.env
             mkdir -p /opt/mpa/projects /opt/mpa/artifacts /opt/mpa/backups /opt/mpa/secrets
+            # The GitHub App private key is optional (PR publishing only); a
+            # missing key file must not block the whole deploy. Ensure the
+            # bind-mounted path is a regular file (empty placeholder means
+            # not configured) instead of a Docker-created directory.
+            GH_KEY=$(grep "^MPA_GITHUB_APP_PRIVATE_KEY_HOST_PATH=" ../.env | tail -1 | cut -d= -f2-)
+            [ -n "$GH_KEY" ] || GH_KEY=/opt/mpa/secrets/github-app-private-key.pem
+            mkdir -p "$(dirname "$GH_KEY")"
+            if [ -d "$GH_KEY" ]; then rmdir "$GH_KEY" 2>/dev/null || true; fi
+            [ -f "$GH_KEY" ] || : > "$GH_KEY"
             DIGEST_ARGS=""
             if [ -f compose.digests.yaml ]; then DIGEST_ARGS="-f compose.digests.yaml"; fi
             # Retry once: compose can fail recreating a container whose name
