@@ -44,6 +44,13 @@ jobs:
             for c in mpa-openhands-server mpa-task-worker mpa-hermes mpa-control-plane mpa-postgres mpa-hermes-mcp-bridge mpa-intiligence-mcp mpa-playwright-mcp mpa-voice mpa-docker-socket-proxy; do
               docker inspect -f "$c status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} started={{.State.StartedAt}}" "$c" 2>/dev/null || echo "$c MISSING"
             done
+            echo "===== PROCESSES (hung build?) ====="
+            ps aux --sort=-%cpu | head -30
+            echo "===== BUILDX / DIGESTS ====="
+            ls -la /opt/mpa/M_P_A/infra/compose.digests.yaml 2>&1
+            docker buildx history ls 2>/dev/null | head -15 || true
+            echo "===== TCP STATES ====="
+            ss -tpn 2>/dev/null | head -25 || true
             echo "===== LOGS: openhands ====="
             docker logs mpa-openhands-server --tail 60 2>&1
             echo "===== LOGS: task-worker ====="
