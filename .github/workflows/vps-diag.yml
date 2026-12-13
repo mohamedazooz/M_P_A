@@ -22,7 +22,7 @@ jobs:
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
-      # Snapshot: disk, containers, restarts/OOM, service logs (read-only)
+      # Snapshot: disk, containers, restarts/OOM, service logs (read-only) - post-cleanup check
       - name: Run diagnostics on VPS
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
