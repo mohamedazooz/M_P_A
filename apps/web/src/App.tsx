@@ -3,6 +3,7 @@ import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import ArchitectureMap from "./ArchitectureMap";
+import ElevenLabsVoice from "./ElevenLabsVoice";
 
 import { VoiceMiniApp } from "./components/VoiceMiniApp";
 import {
@@ -187,8 +188,7 @@ export default function App() {
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
-  const [elevenLabsActive, setElevenLabsActive] = useState(false),
-  const useSpeechVoiceApi = useSpeechVoice(apiUrl, csrf);
+  const [elevenLabsActive, setElevenLabsActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeSessionRuns, setActiveSessionRuns] = useState<string[]>([]);
   const [error, setError] = useState("");

@@ -1,124 +1,142 @@
 // useSpeechVoice – free browser voice (Web Speech API)
 //
-// Replaces @elevenlabs/react ConversationProvider + ElevenLabsVoice.
 // Uses the native Web Speech API (SpeechRecognition + SpeechSynthesis):
-//   - STT: navigator.mediaDevices.getUserMedia + SpeechRecognition.onresult
-//   - TTS: SpeechSynthesisSpeaker.speak
+//   - STT: SpeechRecognition (Chrome/Edge/Safari; Firefox unsupported)
+//   - TTS: window.speechSynthesis.speak
 // Supports BCP-47 language 'ar-EG' (Egyptian Arabic).
-// Chrome/Edge/Safari best; Firefox lacks baseline support.
 //
-// Usage:
-//   const { start, stop, transcribe, speak, isListening } = useSpeechVoice(
-//     apiUrl,          // (path: string) => string  – e.g. /v1/...
-//     csrf: "…"       // optional CSRF token passed to control-plane POSTs
-//   );
-//
-//   await start();
-//   const text = transcribe();
-//   speak(text);
-//   await stop();
+// Note: the live UI currently uses ElevenLabsVoice (server-minted token
+// flow). This hook is the dependency-free fallback and is kept type-safe
+// so the build stays green.
 
-if (!('audio' in navigator.mediaDevices)) {
-  throw new Error("Microphone access requires HTTPS or localhost; not available in this browser.");
+import { useCallback, useRef, useState } from "react";
+
+interface WebSpeechRecognitionAlternative {
+  transcript: string;
 }
 
-let recognizer: SpeechRecognition | null = null;
+interface WebSpeechRecognitionResult {
+  readonly isFinal: boolean;
+  readonly length: number;
+  [index: number]: WebSpeechRecognitionAlternative;
+}
 
-function getRecognizer(): SpeechRecognition | null {
-  if (recognizer === null) {
-    recognizer = new (navigator as any).speechRecognition || (window as any).webkitSpeechRecognition;
-    if (!recognizer) {
-      throw new Error("Web Speech API speechRecognition not supported in this browser.");
-    }
-  }
-  return recognizer;
+interface WebSpeechRecognitionEvent extends Event {
+  readonly resultIndex: number;
+  readonly results: WebSpeechRecognitionResult[];
+}
+
+interface WebSpeechRecognitionErrorEvent extends Event {
+  readonly error: string;
+}
+
+interface WebSpeechRecognition {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: WebSpeechRecognitionEvent) => void) | null;
+  onerror: ((event: WebSpeechRecognitionErrorEvent) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+  abort: () => void;
+}
+
+type WebSpeechRecognitionConstructor = new () => WebSpeechRecognition;
+
+function getRecognitionConstructor(): WebSpeechRecognitionConstructor | null {
+  const nav = window as Window & {
+    SpeechRecognition?: WebSpeechRecognitionConstructor;
+    webkitSpeechRecognition?: WebSpeechRecognitionConstructor;
+  };
+  return nav.SpeechRecognition ?? nav.webkitSpeechRecognition ?? null;
 }
 
 export function useSpeechVoice(
-  apiUrl: (path: string) => string,
-  csrf?: string,
+  _apiUrl: (path: string) => string,
+  _csrf?: string,
 ): {
-  /** Start real-time transcription. Returns a promise that resolves when listening starts. */
   start: () => Promise<void>;
-  /** Stop listening and release the microphone. */
   stop: () => Promise<void>;
-  /** Resume after a period of silence. */
   pauseOnSilence: () => Promise<void>;
-  /** Current transcription buffer (array of plain strings). */
   transcript: string[];
-  /** Synthesize spoken text. */
   speak: (text: string) => void;
-  /** Whether a recognition session is active. */
   isListening: boolean;
 } {
-  const recognizer = getRecognifier();
+  const recognizerRef = useRef<WebSpeechRecognition | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const lastResultAtRef = useRef(0);
+  const [transcript, setTranscript] = useState<string[]>([]);
+  const [isListening, setIsListening] = useState(false);
 
-  const stream = navigator.mediaDevices.getUserMedia({ audio: true });
-  recognizer.onresult = (event: any) => {
-    if (event.resultType === "plain") {
-      const transcript = "";
-      event.resultArray.forEach((part: any) => {
-        transcript += part.transcript;
-        transcript += " " + part.soundData;
-      });
-      recognizer.addResult(transcript.trim());
+  const start = useCallback(async () => {
+    const Ctor = getRecognitionConstructor();
+    if (!Ctor) {
+      throw new Error("Web Speech recognition is not supported in this browser.");
     }
-  };
-  recognizer.onerror = (e: any) => console.error("SpeechRecognition error:", e);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Microphone access requires HTTPS or localhost.");
+    }
 
-  const [transcript] = useState<string[]>([]);
+    streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
 
-  const start = async () => {
-    try {
-      await fetch(apiUrl("/v1/elevenlabs/conversation-token"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: { "X-CSRF-Token": csrf },
-        cache: "no-store",
-      });
-      const payload = await (await response.json()) as { token?: string };
-      if (!payload.token) throw new Error("Missing conversation token");
-      await fetch(apiUrl("/v1/elevenlabs/conversation-token").startSession({
-        conversationToken: payload.token,
-        connectionType: "webrtc",
-        workletPaths: [],
-      }));
+    const recognizer = new Ctor();
+    recognizer.continuous = true;
+    recognizer.interimResults = false;
+    recognizer.lang = "ar-EG";
+    recognizer.onresult = (event) => {
+      lastResultAtRef.current = Date.now();
+      for (let i = event.resultIndex; i < event.results.length; i += 1) {
+        const result = event.results[i];
+        if (result.isFinal && result[0]?.transcript) {
+          const text = result[0].transcript.trim();
+          if (text) setTranscript((prev) => [...prev, text]);
+        }
+      }
+    };
+    recognizer.onerror = (event) => {
+      console.error("SpeechRecognition error:", event.error);
+    };
+    recognizer.onend = () => setIsListening(false);
+
+    recognizerRef.current = recognizer;
+    lastResultAtRef.current = Date.now();
+    recognizer.start();
+    setIsListening(true);
+  }, []);
+
+  const stop = useCallback(async () => {
+    recognizerRef.current?.stop();
+    recognizerRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setIsListening(false);
+  }, []);
+
+  const pauseOnSilence = useCallback(async () => {
+    const recognizer = recognizerRef.current;
+    if (!recognizer || !isListening) return;
+    if (Date.now() - lastResultAtRef.current > 5_000) {
+      // SpeechRecognition has no pause/resume; cycle stop/start instead.
+      recognizer.stop();
       recognizer.start();
-      return;
-    } catch (err) {
-      throw err;
+      lastResultAtRef.current = Date.now();
     }
-  };
+  }, [isListening]);
 
-  // Simplified: we only need the internal recognizer for speaking/syncing.
-  // The above POST is kept for compatibility with existing flow; replace with your own token fetch if needed.
-  // For now, start() simply calls recognizer.start().
+  const speak = useCallback((text: string) => {
+    if (!("speechSynthesis" in window) || !text.trim()) return;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "ar-EG";
+    window.speechSynthesis.speak(utterance);
+  }, []);
 
   return {
-    start: start,
-    stop: async () => {
-      recognizer?.stop();
-      recognizer = null;
-      stream.getTracks().forEach((t: MediaStreamTrack) => t.stop());
-      return;
-    },
-    pauseOnSilence: async () => {
-      if (!stream || !recognizer) return;
-      const lastTime = recognizer.lastResultTime ?? 0;
-      const now = Date.now();
-      if (now - lastTime > 5_000) {
-        recognizer.pause();
-        recognizer.resume();
-        lastTime = now;
-      }
-    },
-    isListening: false,
-    speak: (text: string) => {
-      if (!recognizer) return;
-      const utterance = new SpeechSynthesisUtterance(text, { language: "ar-EG" });
-      recognizer.voice = utterance.voice;
-      utterance.run();
-    },
-    transcript: [],
+    start,
+    stop,
+    pauseOnSilence,
+    transcript,
+    speak,
+    isListening,
   };
 }

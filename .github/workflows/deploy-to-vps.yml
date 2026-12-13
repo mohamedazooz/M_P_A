@@ -84,6 +84,10 @@ jobs:
               git clone --quiet --depth 1 https://github.com/mohamedazooz/intiligence-mcp.git /opt/mpa/intiligence-mcp
             fi
             cd /opt/mpa/M_P_A/infra
+            echo "===== DISK / MEMORY BEFORE DEPLOY ====="
+            df -h
+            docker system df
+            free -h
             python3 /opt/mpa/M_P_A/scripts/normalize_vps_host_paths.py /opt/mpa/M_P_A/.env
             mkdir -p /opt/mpa/projects /opt/mpa/artifacts /opt/mpa/backups /opt/mpa/secrets
             # The GitHub App private key is optional (PR publishing only); a
