@@ -201,12 +201,13 @@ def _run_transcribe(audio: np.ndarray) -> dict[str, object]:
 
 
 def _run_synthesize(text: str) -> bytes:
-    try:
-        cloud_audio = hakim_voice.synthesize(text)
-        if cloud_audio:
-            return cloud_audio
-    except Exception as exc:
-        LOGGER.warning("Hakim Egyptian TTS failed; using local fallback (%s)", exc)
+    if hakim_voice.egyptian_tts_configured:
+        try:
+            cloud_audio = hakim_voice.synthesize(text)
+            if cloud_audio:
+                return cloud_audio
+        except Exception as exc:
+            LOGGER.warning("Hakim Egyptian TTS failed; using local fallback (%s)", exc)
     voice = _state["piper_voice"]
     if voice is None:
         raise RuntimeError("No speech synthesis provider is currently available")
