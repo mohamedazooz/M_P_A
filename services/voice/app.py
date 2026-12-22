@@ -20,7 +20,8 @@ import wave
 from hakim import hakim_voice
 
 LOCAL_FALLBACK_DEFAULT = "false" if hakim_voice.egyptian_tts_configured else "true"
-LOCAL_FALLBACK_ENABLED = os.environ.get("MPA_VOICE_LOCAL_FALLBACK", LOCAL_FALLBACK_DEFAULT).strip().lower() in {"1", "true", "yes", "on"}
+LOCAL_FALLBACK_VALUE = os.environ.get("MPA_VOICE_LOCAL_FALLBACK", "").strip().lower() or LOCAL_FALLBACK_DEFAULT
+LOCAL_FALLBACK_ENABLED = LOCAL_FALLBACK_VALUE in {"1", "true", "yes", "on"}
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
