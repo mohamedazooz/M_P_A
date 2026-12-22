@@ -59,7 +59,7 @@ Remote research MCPs are marked untrusted. The Hermes container sends outbound r
 
 ## Live voice and execution
 
-The HTML5 interface uses browser WebRTC and a short-lived Realtime client secret minted by the Control Plane. The permanent provider key stays server-side. Realtime function calls use authenticated application APIs to delegate research to Hermes, access project memory, and start/check/cancel durable coding tasks. Hermes run and DBOS task events stream into the interface. When a Hermes run finishes, its verified result is returned to the live conversation so the user can continue speaking about it.
+The Voice Mini App keeps a persistent microphone session over an authenticated same-origin WebSocket. PCM16 mono 16 kHz frames are VAD-gated locally, relayed by the Control Plane to Hakim's Arabic STT WebSocket, and rendered as partial transcripts. Each completed utterance starts the primary Hermes runtime; the active model role, project memory, skills, MCP tools, and durable task policies remain unchanged. Hakim TTS speaks sentence-sized response chunks. Speech detected during playback cancels the active TTS stream and requests cancellation of the current Hermes run (barge-in). The browser never receives the Hakim API key; the Control Plane checks the owner session and CSRF token before connecting the private voice service. OpenAI Realtime and ElevenLabs remain optional independent integrations.
 
 ## Resource limits
 
