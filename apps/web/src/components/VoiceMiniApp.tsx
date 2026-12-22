@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { FormEvent } from "react";
 
 type VoicePhase = "idle" | "connecting" | "connected" | "working";
 
@@ -29,17 +30,18 @@ function waitForIceGathering(peer: RTCPeerConnection, timeoutMs = 5000): Promise
   if (peer.iceGatheringState === "complete") return Promise.resolve();
   return new Promise((resolve) => {
     let settled = false;
+    let timeout: number | undefined;
     const finish = () => {
       if (settled) return;
       settled = true;
-      window.clearTimeout(timeout);
+      if (timeout !== undefined) window.clearTimeout(timeout);
       peer.removeEventListener("icegatheringstatechange", onChange);
       resolve();
     };
     const onChange = () => {
       if (peer.iceGatheringState === "complete") finish();
     };
-    const timeout = window.setTimeout(finish, timeoutMs);
+    timeout = window.setTimeout(finish, timeoutMs);
     peer.addEventListener("icegatheringstatechange", onChange);
   });
 }
@@ -62,6 +64,8 @@ export function VoiceMiniApp({
   const [captions, setCaptions] = useState<Caption[]>([]);
   const [userCaption, setUserCaption] = useState("");
   const [assistantCaption, setAssistantCaption] = useState("");
+  const userCaptionRef = useRef("");
+  const assistantCaptionRef = useRef("");
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
@@ -121,6 +125,10 @@ export function VoiceMiniApp({
   }, [apiUrl]);
 
   const stopSession = useCallback(() => {
+    if (userCaptionRef.current) appendCaption("user", userCaptionRef.current);
+    if (assistantCaptionRef.current) appendCaption("assistant", assistantCaptionRef.current);
+    userCaptionRef.current = "";
+    assistantCaptionRef.current = "";
     const channel = channelRef.current;
     channelRef.current = null;
     if (channel && channel.readyState !== "closed") channel.close();
@@ -141,7 +149,7 @@ export function VoiceMiniApp({
     setUserCaption("");
     setAssistantCaption("");
     setActivity("انتهت جلسة الصوت.");
-  }, []);
+  }, [appendCaption]);
 
   useEffect(() => () => stopSession(), [stopSession]);
 
@@ -159,20 +167,29 @@ export function VoiceMiniApp({
       setActivity("أنا معاكي. اتكلمي براحتك، وتقدري تقاطعيني في أي وقت.");
     } else if (eventType === "session.input_transcript.delta") {
       const delta = typeof event.delta === "string" ? event.delta : "";
-      if (delta) setUserCaption((value) => value + delta);
+      if (delta) {
+        if (!userCaptionRef.current && assistantCaptionRef.current) {
+          appendCaption("assistant", assistantCaptionRef.current);
+          assistantCaptionRef.current = "";
+          setAssistantCaption("");
+        }
+        userCaptionRef.current += delta;
+        setUserCaption(userCaptionRef.current);
+      }
     } else if (eventType === "session.output_transcript.delta") {
       const delta = typeof event.delta === "string" ? event.delta : "";
       if (delta) {
-        setAssistantCaption((value) => value + delta);
+        assistantCaptionRef.current += delta;
+        setAssistantCaption(assistantCaptionRef.current);
         setPhase((value) => value === "working" ? "connected" : value);
       }
     } else if (eventType === "session.delegation.created") {
       setPhase("working");
       setActivity("ليلى بتحوّل الطلب إلى Hermes عشان تستخدم أدوات M_P_A والذاكرة والمهام.");
-      setUserCaption((value) => {
-        appendCaption("user", value);
-        return "";
-      });
+      if (userCaptionRef.current) appendCaption("user", userCaptionRef.current);
+      userCaptionRef.current = "";
+      assistantCaptionRef.current = "";
+      setUserCaption("");
       setAssistantCaption("");
     } else if (eventType === "session.commentary.appended") {
       setPhase("connected");
@@ -189,7 +206,7 @@ export function VoiceMiniApp({
     }
   }, [appendCaption]);
 
-  const login = async (event: React.FormEvent<HTMLFormElement>) => {
+  const login = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!password.trim() || loginBusy) return;
     setLoginBusy(true);
