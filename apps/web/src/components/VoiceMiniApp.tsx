@@ -359,17 +359,23 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       if (voicePhaseRef.current !== "idle") setVoicePhase("idle");
     };
 
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error("الاتصال بخدمة الصوت أخد وقت طويل.")), 12000);
-      socket.addEventListener("open", () => {
-        window.clearTimeout(timeout);
-        resolve();
-      }, { once: true });
-      socket.addEventListener("error", () => {
-        window.clearTimeout(timeout);
-        reject(new Error("مش قادر أوصل بخدمة الصوت. اتأكد إن السيرفر اتحدث."));
-      }, { once: true });
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timeout = window.setTimeout(() => reject(new Error("الاتصال بخدمة الصوت أخد وقت طويل.")), 12000);
+        socket.addEventListener("open", () => {
+          window.clearTimeout(timeout);
+          resolve();
+        }, { once: true });
+        socket.addEventListener("error", () => {
+          window.clearTimeout(timeout);
+          reject(new Error("مش قادر أوصل بخدمة الصوت. اتأكد إن السيرفر اتحدث."));
+        }, { once: true });
+      });
+    } catch (error) {
+      if (liveSocketRef.current === socket) liveSocketRef.current = null;
+      if (socket.readyState < WebSocket.CLOSING) socket.close(4002, "voice connection failed");
+      throw error;
+    }
 
     try {
       socket.send(JSON.stringify({
