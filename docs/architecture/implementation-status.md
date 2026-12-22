@@ -42,7 +42,7 @@ Updated: 2026-11-29
 
 - A cold start of every service from an empty Docker state and Hermes runtime rediscovery of all remote MCP tools.
 - Owner login, project selection, memory isolation, and session restoration against a running stack.
-- Live full-duplex Realtime call, audio interruption, tool handoff, and spoken Hermes completion.
+- Live Hakim full-duplex call with a real provider key/voice ID, partial Arabic STT, actual TTS audio, Hermes tool handoff, and barge-in cancellation still needs an owner-credential provider smoke test.
 - Actual Hermes LLM inference with the user's provider credentials.
 - DBOS runtime and PostgreSQL schema are live and healthy; a full real OpenHands coding task, artifact, cancellation, and restart-recovery test remains pending.
 - Telegram identity and allowlist with a real bot token.
