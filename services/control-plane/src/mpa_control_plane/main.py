@@ -675,7 +675,7 @@ async def create_live_session(
             "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
             "client": {
                 "data_channel": {
-                    "allowed_client_events": [],
+                    "allowed_client_events": ["session.close"],
                     "allowed_server_events": [
                         {"type": "session.started"},
                         {"type": "session.closed"},
