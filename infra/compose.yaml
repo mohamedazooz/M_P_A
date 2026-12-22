@@ -226,6 +226,11 @@ services:
       PIPER_MODEL_URL: ${MPA_PIPER_MODEL_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
+      HAKIM_API_KEY: ${HAKIM_API_KEY:-}
+      HAKIM_STT_MODEL: ${HAKIM_STT_MODEL:-hakim-arab-v2}
+      HAKIM_STT_LANGUAGE: ${HAKIM_STT_LANGUAGE:-auto}
+      HAKIM_TTS_MODEL: ${HAKIM_TTS_MODEL:-hakim-fast-v1}
+      HAKIM_TTS_VOICE_ID: ${HAKIM_TTS_VOICE_ID:-}
       VOICE_MODEL_DIR: "/models"
     volumes:
       - voice_models:/models
