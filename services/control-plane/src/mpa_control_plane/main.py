@@ -190,17 +190,19 @@ async def system_status(
         database_status = "unavailable"
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(3.0, connect=1.5)) as client:
-        worker_result, hermes_result, openhands_result, bridge_result = await asyncio.gather(
+        worker_result, hermes_result, openhands_result, bridge_result, voice_result = await asyncio.gather(
             probe(client, settings.task_dispatcher_url.rstrip("/") + "/healthz"),
             probe(client, settings.hermes_api_server_url.rstrip("/") + "/health"),
             probe(client, settings.openhands_agent_server_url.rstrip("/") + "/ready"),
             probe(client, settings.mcp_bridge_url.rstrip("/") + "/healthz"),
+            probe(client, settings.voice_service_url.rstrip("/") + "/healthz"),
         )
 
     worker_status, worker_data = worker_result
     hermes_status, _ = hermes_result
     openhands_status, _ = openhands_result
     bridge_status, _ = bridge_result
+    voice_status, voice_data = voice_result
     model_ready = bool(worker_data.get("model_configured"))
     github_ready = bool(worker_data.get("github_app_configured"))
 
@@ -235,6 +237,24 @@ async def system_status(
             "ready": elevenlabs_ready,
             "provider": "elevenlabs",
             "model": "elevenlabs-convai",
+        },
+        "voice": {
+            "ready": bool(
+                voice_status == "ok"
+                and (
+                    voice_data.get("hakim_stt_enabled")
+                    or voice_data.get("whisper_ready")
+                )
+                and (
+                    voice_data.get("hakim_egyptian_tts_configured")
+                    or voice_data.get("piper_ready")
+                )
+            ),
+            "service_status": voice_status,
+            "stt_ready": bool(voice_data.get("hakim_stt_enabled") or voice_data.get("whisper_ready")),
+            "tts_ready": bool(voice_data.get("hakim_egyptian_tts_configured") or voice_data.get("piper_ready")),
+            "provider": "hakim" if voice_data.get("hakim_stt_enabled") else "local-fallback",
+            "local_fallback_enabled": bool(voice_data.get("local_fallback_enabled")),
         },
         "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
         "integrations": {
