@@ -244,6 +244,7 @@ async def healthz() -> dict[str, object]:
         "status": "ok",
         "whisper_model": WHISPER_MODEL_NAME,
         "piper_ready": _state["piper_voice"] is not None,
+        "whisper_ready": _state["whisper_model"] is not None,
         "hakim_stt_enabled": hakim_voice.enabled,
         "hakim_egyptian_tts_configured": hakim_voice.egyptian_tts_configured,
         "local_fallback_enabled": LOCAL_FALLBACK_ENABLED,
