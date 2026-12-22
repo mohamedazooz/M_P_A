@@ -91,6 +91,7 @@ type SystemStatus = {
   inference: { provider: string; model?: string; ready: boolean };
   github: { app_ready: boolean };
   realtime: { ready: boolean; model: string };
+  voice: { ready: boolean; provider: string; stt_ready: boolean; tts_ready: boolean; service_status: string; local_fallback_enabled?: boolean };
   worker: { concurrency: number };
 };
 
