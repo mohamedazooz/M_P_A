@@ -75,6 +75,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
   const speechDurationMsRef = useRef(0);
   const silenceDurationMsRef = useRef(0);
   const commitPendingRef = useRef(false);
+  const preRollFramesRef = useRef<Array<{ audio: string; durationMs: number }>>([]);
   const transcriptHandlerRef = useRef<(text: string) => void>(() => {});
   const interruptHandlerRef = useRef<() => void>(() => {});
   const stopLiveHandlerRef = useRef<() => void>(() => {});
@@ -401,6 +402,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
           speechDurationMsRef.current = 0;
           silenceDurationMsRef.current = 0;
           speechActiveRef.current = false;
+          preRollFramesRef.current = [];
           return;
         }
         const samples = downsampleTo16k(
@@ -409,26 +411,35 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
         );
         if (samples.length === 0) return;
 
-        socket.send(JSON.stringify({
-          type: "input_audio_buffer.append",
-          audio: encodePcm16Base64(samples),
-        }));
-
         let squareSum = 0;
         for (let i = 0; i < samples.length; i++) squareSum += samples[i] * samples[i];
         const rms = Math.sqrt(squareSum / samples.length);
         const frameMs = (samples.length / 16000) * 1000;
-        if (rms >= 0.018) {
+        const frame = { audio: encodePcm16Base64(samples), durationMs: frameMs };
+        const sendFrame = (audio: string) => socket.send(JSON.stringify({
+          type: "input_audio_buffer.append",
+          audio,
+        }));
+
+        if (rms >= 0.014) {
           silenceDurationMsRef.current = 0;
           speechDurationMsRef.current += frameMs;
-          if (!speechActiveRef.current && speechDurationMsRef.current >= 120) {
-            speechActiveRef.current = true;
-            if (voicePhaseRef.current === "speaking" || voicePhaseRef.current === "processing") {
-              interruptHandlerRef.current();
+          if (!speechActiveRef.current) {
+            preRollFramesRef.current.push(frame);
+            if (speechDurationMsRef.current >= 120) {
+              speechActiveRef.current = true;
+              for (const buffered of preRollFramesRef.current) sendFrame(buffered.audio);
+              preRollFramesRef.current = [];
+              if (voicePhaseRef.current === "speaking" || voicePhaseRef.current === "processing") {
+                interruptHandlerRef.current();
+              }
+              setVoicePhase("recording");
             }
-            setVoicePhase("recording");
+          } else {
+            sendFrame(frame.audio);
           }
         } else if (speechActiveRef.current) {
+          sendFrame(frame.audio);
           silenceDurationMsRef.current += frameMs;
           if (silenceDurationMsRef.current >= 650 && !commitPendingRef.current) {
             socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
@@ -436,9 +447,16 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
             speechActiveRef.current = false;
             speechDurationMsRef.current = 0;
             silenceDurationMsRef.current = 0;
+            preRollFramesRef.current = [];
           }
         } else {
           speechDurationMsRef.current = 0;
+          preRollFramesRef.current.push(frame);
+          let bufferedMs = preRollFramesRef.current.reduce((total, item) => total + item.durationMs, 0);
+          while (bufferedMs > 180 && preRollFramesRef.current.length > 1) {
+            const removed = preRollFramesRef.current.shift();
+            bufferedMs -= removed?.durationMs ?? 0;
+          }
         }
       };
       sourceNodeRef.current = source;
@@ -460,6 +478,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     setLiveConnected(false);
     commitPendingRef.current = false;
     speechActiveRef.current = false;
+    preRollFramesRef.current = [];
     const socket = liveSocketRef.current;
     liveSocketRef.current = null;
     if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "owner ended voice session");
