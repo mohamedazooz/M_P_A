@@ -66,6 +66,7 @@ export function VoiceMiniApp({
   const [assistantCaption, setAssistantCaption] = useState("");
   const userCaptionRef = useRef("");
   const assistantCaptionRef = useRef("");
+  const closeWaiterRef = useRef<(() => void) | null>(null);
   const peerRef = useRef<RTCPeerConnection | null>(null);
   const channelRef = useRef<RTCDataChannel | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
@@ -124,14 +125,35 @@ export function VoiceMiniApp({
     };
   }, [apiUrl]);
 
-  const stopSession = useCallback(() => {
+  const stopSession = useCallback(async () => {
+    const channel = channelRef.current;
+    if (channel && channel.readyState === WebSocket.OPEN) {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        let timeout: number | undefined;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          if (timeout !== undefined) window.clearTimeout(timeout);
+          if (closeWaiterRef.current === finish) closeWaiterRef.current = null;
+          resolve();
+        };
+        closeWaiterRef.current = finish;
+        timeout = window.setTimeout(finish, 3500);
+        setActivity("بأنهي جلسة GPT-Live وبحفظ حالة المحادثة...");
+        try {
+          channel.send(JSON.stringify({ type: "session.close" }));
+        } catch {
+          finish();
+        }
+      });
+    }
     if (userCaptionRef.current) appendCaption("user", userCaptionRef.current);
     if (assistantCaptionRef.current) appendCaption("assistant", assistantCaptionRef.current);
     userCaptionRef.current = "";
     assistantCaptionRef.current = "";
-    const channel = channelRef.current;
     channelRef.current = null;
-    if (channel && channel.readyState !== "closed") channel.close();
+    if (channel && channel.readyState !== WebSocket.CLOSED) channel.close();
 
     const peer = peerRef.current;
     peerRef.current = null;
@@ -151,7 +173,7 @@ export function VoiceMiniApp({
     setActivity("انتهت جلسة الصوت.");
   }, [appendCaption]);
 
-  useEffect(() => () => stopSession(), [stopSession]);
+  useEffect(() => () => { void stopSession(); }, [stopSession]);
 
   const handleLiveEvent = useCallback((raw: string) => {
     let event: Record<string, unknown>;
@@ -195,8 +217,9 @@ export function VoiceMiniApp({
       setPhase("connected");
       setActivity("وصلت نتيجة من وكيل التنفيذ.");
     } else if (eventType === "session.closed") {
+      closeWaiterRef.current?.();
       setPhase("idle");
-      setActivity("الجلسة انتهت.");
+      setActivity("الجلسة انتهت واتحفظت بيانات الاستخدام النهائية.");
     } else if (eventType === "error") {
       const details = event.error && typeof event.error === "object"
         ? (event.error as { message?: string }).message
@@ -441,7 +464,7 @@ export function VoiceMiniApp({
               <button className="ghost" type="button" onClick={toggleMute}>
                 {muted ? "تشغيل الميكروفون" : "كتم الميكروفون"}
               </button>
-              <button className="primary" type="button" onClick={stopSession}>
+              <button className="primary" type="button" onClick={() => void stopSession()}>
                 إنهاء الجلسة
               </button>
             </>
