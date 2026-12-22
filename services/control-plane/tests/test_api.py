@@ -72,6 +72,9 @@ def test_live_session_creates_yomna_webrtc_and_keeps_key_server_side(monkeypatch
     assert session["speech_eagerness"] == "medium"
     assert session["client"]["data_channel"]["allowed_client_events"] == ["session.close"]
     assert "ليلى" in session["instructions"]
+    greeting = session["input"][0]
+    assert greeting["role"] == "developer"
+    assert "تحية مصرية" in greeting["content"][0]["text"]
     assert "server-only-openai-key" not in str(captured["payload"])
     assert captured["sideband"] == ("live_session_test", "server-only-openai-key", True)
 
