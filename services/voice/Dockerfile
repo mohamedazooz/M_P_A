@@ -10,6 +10,7 @@ WORKDIR /app
 COPY services/voice/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY services/voice/app.py ./
+COPY services/voice/hakim.py ./
 
 RUN mkdir -p /models
 
