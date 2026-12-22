@@ -63,7 +63,7 @@ MPA_VOICE_LOCAL_FALLBACK=
 Create a Hakim API key from [Hakim](https://tryhakim.ai/). For TTS, list the Egyptian presets and copy the stable ID for **Yusuf Egyptian**:
 
 ```bash
-curl -sS 'https://api.tryhakim.ai/v1/audio/voices?language=ar-EG&kind=preset' \\
+curl -sS 'https://api.tryhakim.ai/v1/audio/voices?language=ar-EG&kind=preset' \
   -H "Authorization: Bearer $HAKIM_API_KEY"
 ```
 
@@ -75,7 +75,7 @@ Rebuild/restart the assistant stack after editing `.env`:
 docker compose --env-file .env -f infra/compose.yaml --profile assistant up -d --build voice control-plane web
 ```
 
-The free Hakim prototype tier currently advertises 10,000 monthly credits, a 10-requests-per-minute rate limit, no credit card, and the preset catalogue. It is a capped evaluation tier, not unlimited production voice. Monitor the provider usage page and configure the account's overage/hard-cap controls so exhausted quota does not create unexpected spend. M_P_A falls back to its local speech engine when Hakim is unavailable or quota-limited.
+The free Hakim prototype tier currently advertises 10,000 monthly credits, a 10-requests-per-minute rate limit, no credit card, and the preset catalogue. It is a capped evaluation tier, not unlimited production voice. Monitor the provider usage page and configure its overage/hard-cap controls. When local fallback is enabled, M_P_A can fall back to Piper/Whisper; with cloud-only mode, a Hakim failure or exhausted quota returns an error instead of silently starting a local model.
 
 Hermes uses the model role already selected in M_P_A Settings. The repository's documented default is OpenRouter Particle-1 Free, but a different configured role/provider may have its own usage charges; verify the active role before assuming every inference is free. Hakim handles only speech recognition and speech generation, not the agent's reasoning or project tools.\n\nThe voice UI is turn-based push-to-talk: start recording, stop/speak, then it streams Hermes answer text and plays sentence-sized audio segments. It is not the OpenAI full-duplex Realtime session; that separate WebRTC path still requires a Realtime-capable paid provider credential. Hakim STT itself offers a WebSocket streaming API; a later UI upgrade can use it for partial live captions and hands-free VAD without changing Hermes as the brain.
 
