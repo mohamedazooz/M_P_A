@@ -127,7 +127,7 @@ export function VoiceMiniApp({
 
   const stopSession = useCallback(async () => {
     const channel = channelRef.current;
-    if (channel && channel.readyState === WebSocket.OPEN) {
+    if (channel && channel.readyState === "open") {
       await new Promise<void>((resolve) => {
         let settled = false;
         let timeout: number | undefined;
@@ -153,7 +153,7 @@ export function VoiceMiniApp({
     userCaptionRef.current = "";
     assistantCaptionRef.current = "";
     channelRef.current = null;
-    if (channel && channel.readyState !== WebSocket.CLOSED) channel.close();
+    if (channel && channel.readyState !== "closed") channel.close();
 
     const peer = peerRef.current;
     peerRef.current = null;
