@@ -3,8 +3,6 @@ import type { FormEvent } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import ArchitectureMap from "./ArchitectureMap";
-import ElevenLabsVoice from "./ElevenLabsVoice";
-
 import { VoiceMiniApp } from "./components/VoiceMiniApp";
 import {
   Activity,
@@ -189,7 +187,6 @@ export default function App() {
   const [transcript, setTranscript] = useState<TranscriptItem[]>([]);
   const [taskBoard, setTaskBoard] = useState<TaskRow[]>([]);
   const [voiceStatus, setVoiceStatus] = useState("off");
-  const [elevenLabsActive, setElevenLabsActive] = useState(false);
   const [busy, setBusy] = useState(false);
   const [activeSessionRuns, setActiveSessionRuns] = useState<string[]>([]);
   const [error, setError] = useState("");
@@ -1038,14 +1035,13 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
   };
 
   const stopVoice = useCallback(() => {
-    setElevenLabsActive(false);
     setVoiceStatus("off");
   }, []);
 
   const startVoice = () => {
     setError("");
-    setVoiceStatus("authorizing");
-    setElevenLabsActive(true);
+    setVoiceStatus("off");
+    setShowVoiceMiniApp(true);
   };
 
   useEffect(() => {
@@ -1379,6 +1375,9 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
     return (
       <VoiceMiniApp
         apiUrl={apiUrl}
+        projectSlug={projectSlug || undefined}
+        sessionId={selectedSessionId || undefined}
+        mode={selectedMode}
         onOpenFullDashboard={() => setShowVoiceMiniApp(false)}
       />
     );
@@ -1536,7 +1535,7 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
                 <div className="history-heading"><strong><LayoutDashboard size={14} /> Quick actions</strong><span className="muted small-text">Control your workspace</span></div>
                 <div className="dashboard-shortcuts">
                   <button className="dashboard-shortcut" type="button" onClick={() => setShowVoiceMiniApp(true)}>
-                    <strong><Mic size={14} /> Voice Mini App</strong><small>Launch Egyptian Arabic live voice UI</small>
+                    <strong><Mic size={14} /> Voice Mini App</strong><small>GPT-Live 1.2 · Yomna Egyptian feminine voice</small>
                   </button>
                   <button className="dashboard-shortcut" type="button" onClick={() => { void refreshTaskBoard(); void loadModelRoles(); void loadAgentConfig(); void loadSkills(); }}>
                     <strong><RefreshCw size={14} /> Probe System</strong><small>Refresh runtime, DBOS & MCP status</small>
@@ -2140,22 +2139,10 @@ const testModelRole = useCallback(async (role: ModelRoleName) => {
             <div className="capability-list"><span>Telegram · token needed</span><span>MCP tools</span><span>Persistent memory</span><span>API run streaming</span></div>
           </section>
           <section className="panel side-card">
-            <p className="eyebrow">LIVE SESSION</p>
-            <h2>{voiceStatus}</h2>
-            <p className="muted">Voice uses ElevenLabs WebRTC with a short-lived server-minted token. Permanent provider credentials remain on the server.</p>
-            {elevenLabsActive && (
-              <ElevenLabsVoice
-                csrf={csrf}
-                apiUrl={apiUrl}
-                onStatusChange={setVoiceStatus}
-                onError={setError}
-                onStop={() => {
-                  setElevenLabsActive(false);
-                  setVoiceStatus("off");
-                }}
-                onTranscript={(role, text) => addTranscript(role, text)}
-              />
-            )}
+            <p className="eyebrow">NATIVE GPT-LIVE SESSION</p>
+            <h2>GPT-Live 1.2 · Yomna</h2>
+            <p className="muted">Full-duplex Egyptian Arabic voice with live interruption and transcript captions. Hermes remains the M_P_A execution backend for research, memory, MCP and coding tasks. The permanent OpenAI API key stays server-side.</p>
+            <div className="capability-list"><span>Female Egyptian voice</span><span>WebRTC full duplex</span><span>Hermes delegation</span><span>Project-scoped memory</span></div>
           </section>
           <section className="panel side-card">
             <p className="eyebrow">EXECUTION POLICY</p>
