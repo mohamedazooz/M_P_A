@@ -46,7 +46,7 @@ The test process runs with service credentials removed from its environment. Do 
 
 ## Hakim Egyptian voice (free online tier)
 
-The M_P_A Voice Mini App uses the existing Hermes runtime as its only conversational brain. The speech service can use Hakim for Arabic-first transcription and Egyptian preset speech while keeping the permanent Hakim key inside the private `voice` container. Hakim is an optional cloud provider; when it is not configured or its request fails, the service retains its existing Gemini/Whisper STT and local Piper TTS fallback.
+The M_P_A Voice Mini App uses the existing Hermes runtime as its only conversational brain. Hakim provides Arabic-first transcription and Egyptian preset speech while keeping the permanent key inside the private `voice` container. The persistent live WebSocket requires Hakim STT and fails closed if the key or provider is unavailable. The older one-shot transcription/synthesis endpoints retain Gemini/Whisper STT and local Piper TTS fallbacks when the local models are enabled.
 
 Configure the following in the ignored server-side `.env`:
 
