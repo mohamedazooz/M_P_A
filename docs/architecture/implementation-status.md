@@ -13,9 +13,10 @@ Updated: 2026-11-29
 - DBOS durable workflows and queues backed by the existing PostgreSQL database; OpenHands executes coding tasks in isolated worktrees with one active worker as the default small-host limit.
 - OpenRouter Particle-1 free for Hermes and OpenHands; data-collection-deny routing is configured and no alternate/paid fallback is enabled.
 - GitHub App PR broker with short-lived installation tokens, repository-scoped permissions, changed-file validation, branch creation, and PR creation; no merge.
-- WebRTC Realtime voice credential broker using ephemeral client secrets; permanent provider key remains server-side.
-- HTML5 web UI with text chat, Realtime voice, streamed task/run events, interactive SVG 2D architecture map, and authenticated 20-second service/model/GitHub readiness probes.
-- Hermes terminal run results are forwarded into the active Realtime conversation for spoken follow-up.
+- Hakim full-duplex live voice path: authenticated Control Plane WebSocket, private server-side Hakim STT bridge, local VAD/pre-roll, interim transcripts, Hermes-run replies, Hakim TTS, and barge-in cancellation. Hakim credentials never reach the browser.
+- OpenAI Realtime ephemeral client-secret broker and ElevenLabs conversation-token broker remain optional independent integrations.
+- HTML5 web UI with text chat, Hakim live voice, streamed task/run events, interactive SVG 2D architecture map, and authenticated 20-second service/model/GitHub readiness probes.
+- Voice transcripts use the same Hermes runtime and active M_P_A model role as text chat.
 - Research, crawling, coding, and test/release Hermes skills plus operating and research runbooks.
 
 ## Local verification — 2026-11-29
