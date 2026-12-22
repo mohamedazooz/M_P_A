@@ -61,7 +61,7 @@ Updated: 2026-11-29
 
 - [ ] Start the assistant stack and verify Hermes itself discovers Exa, Firecrawl, Playwright, and M_P_A Bridge tools at runtime.
 - [ ] Verify owner login, project selection, project-memory isolation, and browser session restoration.
-- [ ] Verify full-duplex Realtime voice with a real OpenAI key, including tool handoff, interruption, Hermes completion return, and spoken summary.
+- [ ] Verify the Hakim live voice path end-to-end with a real Hakim key and Egyptian voice ID: partial Arabic transcripts, Hermes tool handoff, TTS playback, barge-in cancellation, and provider quota handling.
 - [ ] Verify Hermes LLM inference using the configured provider key.
 - [ ] Verify one real DBOS/PostgreSQL/OpenHands coding task, isolated worktree creation, test execution, artifacts, cancellation, and restart recovery.
 - [ ] Verify Telegram gateway with an actual bot token and an explicit allowlist.
@@ -79,7 +79,7 @@ Updated: 2026-11-29
 - [ ] The local .env file is absent. Full-stack startup is intentionally blocked until the owner creates it from .env.example and sets distinct service secrets.
 - [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS limited to trusted user IDs. TELEGRAM_HOME_CHANNEL selects where outbound notifier messages are delivered.
 - [ ] Langfuse plugin installation inside the Hermes container requires the observability profile and project keys in the UI.
-- [ ] OPENAI_API_KEY is required for live Realtime voice and, when using OpenAI as the main model provider, Hermes reasoning.
+- [ ] HAKIM_API_KEY and an Egyptian Hakim TTS voice ID are required for the default full-duplex Voice Mini App; OPENAI_API_KEY is only needed for the optional OpenAI Realtime integration or OpenAI-backed inference.
 - [ ] OPENHANDS_LLM_API_KEY (or a separately configured supported provider) is required for actual OpenHands coding execution.
 - [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS. Set TELEGRAM_HOME_CHANNEL for a group or non-DM destination; a single allowed user ID can be used as the private-chat fallback.
 - [ ] The OpenHands confirmation approval/resume UI remains a known limitation; the worker fails closed rather than approving automatically.
