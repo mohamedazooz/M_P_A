@@ -16,6 +16,8 @@ import os
 import secrets
 import urllib.request
 import wave
+
+from hakim import hakim_voice
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -199,7 +201,15 @@ def _run_transcribe(audio: np.ndarray) -> dict[str, object]:
 
 
 def _run_synthesize(text: str) -> bytes:
+    try:
+        cloud_audio = hakim_voice.synthesize(text)
+        if cloud_audio:
+            return cloud_audio
+    except Exception as exc:
+        LOGGER.warning("Hakim Egyptian TTS failed; using local fallback (%s)", exc)
     voice = _state["piper_voice"]
+    if voice is None:
+        raise RuntimeError("No speech synthesis provider is currently available")
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as wav:
         voice.synthesize_wav(text, wav)
@@ -221,6 +231,8 @@ async def healthz() -> dict[str, object]:
         "status": "ok",
         "whisper_model": WHISPER_MODEL_NAME,
         "piper_ready": _state["piper_voice"] is not None,
+        "hakim_stt_enabled": hakim_voice.enabled,
+        "hakim_egyptian_tts_configured": hakim_voice.egyptian_tts_configured,
     }
 
 
@@ -245,6 +257,18 @@ async def transcribe(
     if len(audio) < TARGET_SAMPLE_RATE // 2:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="audio is too short")
     def _chain() -> dict[str, object]:
+        try:
+            hakim_text = hakim_voice.transcribe(data)
+        except Exception as exc:
+            LOGGER.warning("Hakim Arabic STT failed; trying configured fallback (%s)", exc)
+            hakim_text = None
+        if hakim_text:
+            return {
+                "text": hakim_text,
+                "language": "ar",
+                "language_probability": 1.0,
+                "backend": "hakim-arab-v2",
+            }
         try:
             gemini_text = _transcribe_gemini(data)
         except Exception as exc:  # fall back to the local Whisper model
