@@ -262,7 +262,7 @@ async def stt_stream(websocket: WebSocket) -> None:
         await websocket.close(code=1013, reason="Hakim STT is not configured")
         return
 
-    await websocket.accept(subprotocol="mpa-hakim-stt-v1")
+    await websocket.accept()
     api_key = hakim_voice.api_key
     upstream_url = "wss://api.tryhakim.ai/v1/audio/transcriptions/stream"
     try:
