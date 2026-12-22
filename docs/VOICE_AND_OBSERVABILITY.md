@@ -63,11 +63,11 @@ MPA_VOICE_LOCAL_FALLBACK=
 Create a Hakim API key from [Hakim](https://tryhakim.ai/). For TTS, list the Egyptian presets and copy the stable ID for **Yusuf Egyptian**:
 
 ```bash
-curl -sS 'https://api.tryhakim.ai/v1/audio/voices?language=ar-EG&kind=preset' \
+curl -sS 'https://api.tryhakim.ai/v1/audio/voices' \
   -H "Authorization: Bearer $HAKIM_API_KEY"
 ```
 
-Set that voice's `id` as `HAKIM_TTS_VOICE_ID`. The speech API also accepts a voice slug, but the stable ID is preferred. The current service asks Hakim for WAV audio so the browser's existing Web Audio playback path can decode it. The API key is passed only to the internal voice service and must never be placed in Vite variables or browser storage. When both the Hakim key and Egyptian voice ID are configured, local Whisper/Piper loading is skipped by default to save VPS RAM and disk; set `MPA_VOICE_LOCAL_FALLBACK=true` to retain the local fallback at higher resource cost.
+Find the preset whose slug is `yusuf-egyptian` (Egyptian conversational voice) and set its `id` as `HAKIM_TTS_VOICE_ID`. The speech API also accepts a voice slug, but the stable ID is preferred. The Hakim API key needs both `stt:write` and `tts:write` scopes for this combined voice path. The current service asks Hakim for WAV audio so the browser's existing Web Audio playback path can decode it. The API key is passed only to the internal voice service and must never be placed in Vite variables or browser storage. When both the Hakim key and Egyptian voice ID are configured, local Whisper/Piper loading is skipped by default to save VPS RAM and disk; set `MPA_VOICE_LOCAL_FALLBACK=true` to retain the local fallback at higher resource cost.
 
 Rebuild/restart the assistant stack after editing `.env`:
 
