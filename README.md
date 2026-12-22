@@ -16,7 +16,7 @@ Hermes is the primary conversational runtime. M_P_A is the control plane and pol
 - **OpenHands Agent Server** - isolated Docker coding conversations and Git worktrees, using OpenRouter Particle-1 free.
 - **GitHub App PR broker** - short-lived repository-scoped tokens, secret/path checks, branch and pull-request creation; no merge.
 - **PostgreSQL + pgvector image** — project/task/event persistence and future retrieval foundation.
-- **Web UI** — authenticated chat, full-duplex WebRTC voice, live task/run events, and task cancellation.
+- **Web UI** — authenticated Hermes chat, full-duplex Hakim speech streaming with Hermes-controlled replies, live task/run events, and task cancellation.
 
 ## Local layout
 
@@ -46,7 +46,7 @@ Do not add upstream clones as nested Git repositories or submodules. Do not copy
 4. Generate the owner password hash:
    `python scripts/generate_owner_password_hash.py`
    Copy the printed Argon2 hash into `MPA_OWNER_PASSWORD_HASH`.
-5. Set OPENROUTER_API_KEY for free-only Hermes and OpenHands inference. Particle-1 free is selected for planning and coding; no alternate-model or paid fallback is configured. Realtime voice is separate and requires a direct Realtime-capable provider key.
+5. Set OPENROUTER_API_KEY for Hermes and OpenHands inference. Particle-1 Free is the documented default for planning and coding; confirm the selected model role in M_P_A Settings. Hakim handles the default live speech path; it requires a server-side HAKIM_API_KEY and an Egyptian TTS voice ID. OpenAI Realtime remains optional.
 6. Configure a GitHub App installation on only the allowed repositories, with Metadata read, Contents read/write, and Pull requests read/write; set its App ID, installation ID, and private key in the local .env to enable automatic PR creation.
 7. Set `TELEGRAM_BOT_TOKEN` and a comma-separated `TELEGRAM_ALLOWED_USERS` list if Telegram is enabled. Keep `GATEWAY_ALLOW_ALL_USERS=false`.
 8. Ensure `MPA_PROJECTS_ROOT` and `MPA_ARTIFACTS_ROOT` point to writable workspace directories as seen from WSL2/Docker, with matching host bind-mount roots.
@@ -58,7 +58,7 @@ Do not add upstream clones as nested Git repositories or submodules. Do not copy
 
    On a development machine, also pass `-f infra/compose.local.yaml`. The production Telegram bot allows only one inbound poller; the override leaves the token unset locally so the VPS Hermes gateway is the sole `getUpdates` consumer. Without it, both gateways fight over the session and Telegram replies stop.
 
-10. Open `http://localhost:8081`. The HTML5 UI includes an interactive SVG 2D system map, text chat, live WebRTC voice, streaming task/run events, and an authenticated 20-second system-health strip. The API is bound to loopback on `http://localhost:8080`.
+10. Open `http://localhost:8081`. The HTML5 UI includes an interactive SVG 2D system map, text chat, continuous Hakim microphone streaming, Hermes replies with barge-in cancellation, streaming task/run events, and an authenticated 20-second system-health strip. The API is bound to loopback on `http://localhost:8080`.
 
 ## Research and crawling
 
@@ -97,7 +97,7 @@ The worker persists the coding artifact and, when a GitHub App is configured, cr
 
 ## Live voice
 
-The browser asks the Control Plane for a short-lived Realtime client secret. The permanent provider key never reaches the browser. The browser then establishes a WebRTC session directly with Realtime. Tool calls are executed through authenticated M_P_A endpoints and/or delegated to Hermes.
+The Voice Mini App opens an authenticated same-origin WebSocket through the Control Plane. PCM16 microphone frames are VAD-gated locally and sent to Hakim STT; partial transcripts appear while the user speaks. Final utterances run through Hermes, which keeps the active M_P_A model role, memory, tools, and execution policy. Hakim TTS speaks sentence-sized response chunks, and detected user speech can interrupt the current reply. Hakim credentials stay inside the private voice service. OpenAI Realtime and ElevenLabs are optional separate integrations.
 
 ## Memory and context isolation
 
