@@ -47,7 +47,6 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     task_dispatcher_url: str = "http://127.0.0.1:8091"
     mcp_bridge_url: str = Field(default="http://mcp-bridge:8092", validation_alias="MPA_MCP_BRIDGE_URL")
-    voice_service_url: str = Field(default="http://voice:8093", validation_alias="MPA_VOICE_SERVICE_URL")
     openhands_agent_server_url: str = Field(default="http://openhands:8000", validation_alias="OPENHANDS_AGENT_SERVER_URL")
     artifacts_root: Path = Path("/workspace/artifacts")
     env_file: Path = Field(default=Path("/workspace/.env"), validation_alias="MPA_ENV_FILE")
