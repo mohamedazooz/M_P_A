@@ -591,52 +591,6 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     }
   };
 
-  const streamGeminiDeltas = async (
-    userText: string,
-    onDelta: (delta: string) => void,
-    gen: number,
-  ) => {
-    const history = messages
-      .filter((m) => m.role === "user" || m.role === "assistant")
-      .slice(-8)
-      .map((m) => ({ role: m.role, text: m.text }));
-    history.push({ role: "user", text: userText });
-    const res = await fetch(apiUrl("/v1/voice/chat"), {
-      method: "POST",
-      credentials: "same-origin",
-      headers: {
-        "Content-Type": "application/json",
-        ...(csrfRef.current ? { "X-CSRF-Token": csrfRef.current } : {}),
-      },
-      body: JSON.stringify({ messages: history }),
-    });
-    if (!res.ok || !res.body) throw new Error(`Voice chat HTTP ${res.status}`);
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = "";
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      if (gen !== playbackGenRef.current) {
-        await reader.cancel().catch(() => {});
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      let newline = buffer.indexOf("\n");
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).trim();
-        buffer = buffer.slice(newline + 1);
-        if (line) {
-          const chunk = JSON.parse(line) as { delta?: string; error?: string; done?: boolean };
-          if (chunk.error) throw new Error(chunk.error);
-          if (chunk.delta) onDelta(chunk.delta);
-          if (chunk.done) return;
-        }
-        newline = buffer.indexOf("\n");
-      }
-    }
-  };
-
   const streamHermesDeltas = async (
     userText: string,
     onDelta: (delta: string) => void,
@@ -756,22 +710,19 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
         }
       }
     };
-    enqueueSentence("تمام، لحظة واحدة.");
     try {
-      try {
-        await streamGeminiDeltas(userText, onDelta, gen);
-      } catch (err) {
-        if (gen !== playbackGenRef.current) return;
-        if (fullText.trim()) throw err;
-        const finalText = await streamHermesDeltas(userText, onDelta, gen);
-        if (finalText && finalText !== fullText) {
-          fullText = finalText;
-          if (streamingId) {
-            const completedText = fullText;
-            setMessages((prev) =>
-              prev.map((m) => (m.id === streamingId ? { ...m, text: completedText } : m)),
-            );
-          }
+      // Hermes is the only conversational brain in MPA voice mode. This keeps
+      // project memory, tools, autonomy policy and task execution in the same path as text chat.
+      const finalText = await streamHermesDeltas(userText, onDelta, gen);
+      if (finalText && finalText !== fullText) {
+        fullText = finalText;
+        if (streamingId) {
+          const completedText = fullText;
+          setMessages((prev) =>
+            prev.map((m) => (m.id === streamingId ? { ...m, text: completedText } : m)),
+          );
+        } else if (fullText.trim()) {
+          appendMessage("assistant", fullText);
         }
       }
       if (gen !== playbackGenRef.current) return;
