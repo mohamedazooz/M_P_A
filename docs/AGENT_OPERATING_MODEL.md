@@ -59,7 +59,7 @@ Remote research MCPs are marked untrusted. The Hermes container sends outbound r
 
 ## Live voice and execution
 
-The Voice Mini App keeps a persistent microphone session over an authenticated same-origin WebSocket. PCM16 mono 16 kHz frames are VAD-gated locally, relayed by the Control Plane to Hakim's Arabic STT WebSocket, and rendered as partial transcripts. Each completed utterance starts the primary Hermes runtime; the active model role, project memory, skills, MCP tools, and durable task policies remain unchanged. Hakim TTS speaks sentence-sized response chunks. Speech detected during playback cancels the active TTS stream and requests cancellation of the current Hermes run (barge-in). The browser never receives the Hakim API key; the Control Plane checks the owner session and CSRF token before connecting the private voice service. OpenAI Realtime and ElevenLabs remain optional independent integrations.
+The Voice Mini App creates a native GPT-Live 1.2 WebRTC session through the authenticated Control Plane and uses the natural feminine Egyptian Arabic voice yomna. The browser streams media directly over WebRTC and receives live transcript deltas; the permanent OpenAI key remains server-side. A trusted sideband WebSocket attaches to the same Live session and handles client delegations. The Control Plane passes delegated work into the existing Hermes run path, preserving the selected M_P_A model role, project-scoped memory, enabled skills, MCP tools, and DBOS/OpenHands coding workflows. GPT-Live owns conversational turn-taking and interruption; Hermes owns backend research and execution. The frontend cannot call arbitrary backend tools or access service credentials.
 
 ## Resource limits
 
