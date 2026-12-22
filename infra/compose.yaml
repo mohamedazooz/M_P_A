@@ -231,6 +231,7 @@ services:
       HAKIM_STT_LANGUAGE: ${HAKIM_STT_LANGUAGE:-auto}
       HAKIM_TTS_MODEL: ${HAKIM_TTS_MODEL:-hakim-fast-v1}
       HAKIM_TTS_VOICE_ID: ${HAKIM_TTS_VOICE_ID:-}
+      MPA_VOICE_LOCAL_FALLBACK: ${MPA_VOICE_LOCAL_FALLBACK:-}
       VOICE_MODEL_DIR: "/models"
     volumes:
       - voice_models:/models
