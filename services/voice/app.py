@@ -17,11 +17,6 @@ import secrets
 import urllib.request
 import wave
 
-from hakim import hakim_voice
-
-LOCAL_FALLBACK_DEFAULT = "false" if hakim_voice.egyptian_tts_configured else "true"
-LOCAL_FALLBACK_VALUE = os.environ.get("MPA_VOICE_LOCAL_FALLBACK", "").strip().lower() or LOCAL_FALLBACK_DEFAULT
-LOCAL_FALLBACK_ENABLED = LOCAL_FALLBACK_VALUE in {"1", "true", "yes", "on"}
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -29,6 +24,12 @@ from pathlib import Path
 import numpy as np
 from fastapi import FastAPI, Header, HTTPException, Request, Response, status
 from pydantic import BaseModel, Field
+
+from hakim import hakim_voice
+
+LOCAL_FALLBACK_DEFAULT = "false" if hakim_voice.egyptian_tts_configured else "true"
+LOCAL_FALLBACK_VALUE = os.environ.get("MPA_VOICE_LOCAL_FALLBACK", "").strip().lower() or LOCAL_FALLBACK_DEFAULT
+LOCAL_FALLBACK_ENABLED = LOCAL_FALLBACK_VALUE in {"1", "true", "yes", "on"}
 
 MODEL_DIR = Path(os.environ.get("VOICE_MODEL_DIR", "/models"))
 WHISPER_MODEL_NAME = os.environ.get("WHISPER_MODEL", "small")
