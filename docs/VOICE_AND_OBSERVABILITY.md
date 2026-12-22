@@ -85,3 +85,20 @@ Official references:
 - [Hakim pricing](https://tryhakim.ai/en/pricing)
 - [Hakim streaming guide](https://tryhakim.ai/en/docs/guides/streaming)
 - [Hakim API reference](https://api.tryhakim.ai/docs)
+
+
+## Full-duplex live voice (Hakim STT + Hermes + Hakim TTS)
+
+The Voice Mini App now supports a persistent browser microphone session. The browser sends PCM16 mono 16 kHz speech frames to the same-origin Control Plane WebSocket at `/v1/voice/stream`. A local VAD gate sends only speech, retaining approximately 180 ms of pre-roll and committing each utterance after 650 ms of detected silence. Hakim returns interim `transcription.delta` events and a final `transcription.done` event. Each final utterance starts the existing Hermes run/event stream; Hermes remains the only agent brain and still applies the active M_P_A model role, memory, tools, and execution policy.
+
+The Control Plane validates the owner session, same-origin request, and CSRF token carried as a WebSocket subprotocol before proxying to the private voice container. The private container attaches the Hakim Bearer key server-side. Neither the browser nor the WebSocket URL receives the permanent key. Nginx forwards WebSocket upgrades on `/v1/`.
+
+The microphone uses browser echo cancellation/noise suppression and stays open while Hakim TTS plays. Speech detected over the local VAD threshold while Hermes is speaking cancels the current TTS stream and requests cancellation of the active Hermes run, enabling barge-in. A headset is recommended in noisy speaker environments to reduce acoustic echo. Muting stops microphone frames from being sent.
+
+Rebuild the affected services after deploying the PR:
+
+```bash
+docker compose --env-file .env -f infra/compose.yaml --profile assistant up -d --build voice control-plane web
+```
+
+This uses one long-lived STT WebSocket per live conversation. Audio is gated locally so idle silence is not continuously uploaded or billed; Hakim's STT session still uses the provider's current free-tier quota and monthly audio allowance. TTS and Hermes inference consume their own provider quotas independently.
