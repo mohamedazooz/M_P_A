@@ -164,7 +164,6 @@ services:
       MPA_MCP_BRIDGE_URL: "http://mcp-bridge:8092"
       MPA_VOICE_SERVICE_URL: "http://voice:8093"
       OPENHANDS_AGENT_SERVER_URL: "http://openhands:8000"
-      MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS: ${MPA_REALTIME_CLIENT_SECRET_TTL_SECONDS:-600}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
@@ -176,7 +175,8 @@ services:
       TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
       TELEGRAM_HOME_CHANNEL: ${TELEGRAM_HOME_CHANNEL:-}
       MPA_ENV_FILE: "/workspace/.env"
-      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1}
+      OPENAI_LIVE_MODEL: ${OPENAI_LIVE_MODEL:-gpt-live-1.2}
+      OPENAI_LIVE_VOICE: ${OPENAI_LIVE_VOICE:-yomna}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ELEVENLABS_API_KEY: ${ELEVENLABS_API_KEY:-}
       ELEVENLABS_WEBHOOK_SECRET: ${ELEVENLABS_WEBHOOK_SECRET:-}
@@ -226,12 +226,6 @@ services:
       PIPER_MODEL_URL: ${MPA_PIPER_MODEL_URL:-https://huggingface.co/rhasspy/piper-voices/resolve/main/ar/ar_JO/clartts/medium/ar_JO-clartts-medium.onnx}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_STT_MODEL: ${GEMINI_STT_MODEL:-gemini-2.5-flash}
-      HAKIM_API_KEY: ${HAKIM_API_KEY:-}
-      HAKIM_STT_MODEL: ${HAKIM_STT_MODEL:-hakim-arab-v2}
-      HAKIM_STT_LANGUAGE: ${HAKIM_STT_LANGUAGE:-auto}
-      HAKIM_TTS_MODEL: ${HAKIM_TTS_MODEL:-hakim-fast-v1}
-      HAKIM_TTS_VOICE_ID: ${HAKIM_TTS_VOICE_ID:-}
-      MPA_VOICE_LOCAL_FALLBACK: ${MPA_VOICE_LOCAL_FALLBACK:-}
       VOICE_MODEL_DIR: "/models"
     volumes:
       - voice_models:/models
