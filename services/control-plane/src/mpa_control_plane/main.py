@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import re
 import secrets
 import time
+from urllib.parse import urlsplit
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from collections.abc import AsyncIterator
