@@ -42,3 +42,42 @@ M_P_A already includes Langfuse integration for Hermes. Keep Langfuse for Hermes
 A repository task must pass its configured `MPA_TEST_COMMAND` before the GitHub PR broker is called. A missing test command is now treated as skipped and blocks PR publication by default. Configure a meaningful command for the target repository. The explicit escape hatch `MPA_ALLOW_UNVERIFIED_PULL_REQUESTS=true` permits skipped tests and records a warning event; it must remain false for normal operation.
 
 The test process runs with service credentials removed from its environment. Do not weaken the environment sanitizer to make tests access provider keys.
+
+
+## Hakim Egyptian voice (free online tier)
+
+The M_P_A Voice Mini App uses the existing Hermes runtime as its only conversational brain. The speech service can use Hakim for Arabic-first transcription and Egyptian preset speech while keeping the permanent Hakim key inside the private `voice` container. Hakim is an optional cloud provider; when it is not configured or its request fails, the service retains its existing Gemini/Whisper STT and local Piper TTS fallback.
+
+Configure the following in the ignored server-side `.env`:
+
+```dotenv
+HAKIM_API_KEY=
+HAKIM_STT_MODEL=hakim-arab-v2
+HAKIM_STT_LANGUAGE=auto
+HAKIM_TTS_MODEL=hakim-fast-v1
+HAKIM_TTS_VOICE_ID=
+```
+
+Create a Hakim API key from [Hakim](https://tryhakim.ai/). For TTS, list the Egyptian presets and copy the stable ID for **Yusuf Egyptian**:
+
+```bash
+curl -sS 'https://api.tryhakim.ai/v1/audio/voices?language=ar-EG&kind=preset' \\
+  -H "Authorization: Bearer $HAKIM_API_KEY"
+```
+
+Set that voice's `id` as `HAKIM_TTS_VOICE_ID`. The speech API also accepts a voice slug, but the stable ID is preferred. The current service asks Hakim for WAV audio so the browser's existing Web Audio playback path can decode it. The API key is passed only to the internal voice service and must never be placed in Vite variables or browser storage.
+
+Rebuild/restart the assistant stack after editing `.env`:
+
+```bash
+docker compose --env-file .env -f infra/compose.yaml --profile assistant up -d --build voice control-plane web
+```
+
+The free Hakim prototype tier currently advertises 10,000 monthly credits, a 10-requests-per-minute rate limit, no credit card, and the preset catalogue. It is a capped evaluation tier, not unlimited production voice. Monitor the provider usage page and configure the account's overage/hard-cap controls so exhausted quota does not create unexpected spend. M_P_A falls back to its local speech engine when Hakim is unavailable or quota-limited.
+
+The voice UI is turn-based push-to-talk: start recording, stop/speak, then it streams Hermes answer text and plays sentence-sized audio segments. It is not the OpenAI full-duplex Realtime session; that separate WebRTC path still requires a Realtime-capable paid provider credential. Hakim STT itself offers a WebSocket streaming API; a later UI upgrade can use it for partial live captions and hands-free VAD without changing Hermes as the brain.
+
+Official references:
+- [Hakim pricing](https://tryhakim.ai/en/pricing)
+- [Hakim streaming guide](https://tryhakim.ai/en/docs/guides/streaming)
+- [Hakim API reference](https://api.tryhakim.ai/docs)
