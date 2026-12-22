@@ -120,7 +120,7 @@ class LiveSessionSupervisor:
     async def _execute_delegation(self, delegation_id: str, user_text: str, context: str) -> None:
         try:
             # Suppress a generic spoken acknowledgement while the backend is working.
-            await self.send("session.thinking.append", delegation_id, "")
+            await self.send("session.thinking.append", delegation_id, "جارٍ تنفيذ الطلب ومراجعة السياق والصلاحيات والنتائج.")
             work = asyncio.create_task(self.backend_handler(user_text, context, delegation_id))
             done, _ = await asyncio.wait({work}, timeout=18.0)
             if not done:
