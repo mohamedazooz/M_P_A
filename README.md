@@ -5,7 +5,7 @@ Hermes is the primary conversational runtime. M_P_A is the control plane and pol
 ## Integrated services
 
 - **Hermes Agent** — chat, Telegram gateway, memory, skills, and agent runtime.
-- **M_P_A Control Plane** — owner session, CSRF protection, project registry, Realtime credential broker, task APIs.
+- **M_P_A Control Plane** — owner session, CSRF protection, project registry, GPT-Live WebRTC session broker, trusted sideband delegation, and task APIs.
 - **M_P_A Hermes MCP Bridge** — narrow authenticated tools for project lookup, project memory, and durable coding tasks.
 - **Exa MCP** — semantic web/code search and page fetch, connected directly to Hermes over Streamable HTTP.
 - **Firecrawl MCP** — web search, public-page scraping, and document parsing; keyless hosted tools are enabled by default.
@@ -16,7 +16,7 @@ Hermes is the primary conversational runtime. M_P_A is the control plane and pol
 - **OpenHands Agent Server** - isolated Docker coding conversations and Git worktrees, using OpenRouter Particle-1 free.
 - **GitHub App PR broker** - short-lived repository-scoped tokens, secret/path checks, branch and pull-request creation; no merge.
 - **PostgreSQL + pgvector image** — project/task/event persistence and future retrieval foundation.
-- **Web UI** — authenticated Hermes chat, full-duplex Hakim speech streaming with Hermes-controlled replies, live task/run events, and task cancellation.
+- **Web UI** — authenticated Hermes chat, native GPT-Live 1.2 full-duplex voice (Yomna Egyptian feminine voice), live task/run events, and task cancellation.
 
 ## Local layout
 
@@ -97,7 +97,7 @@ The worker persists the coding artifact and, when a GitHub App is configured, cr
 
 ## Live voice
 
-The Voice Mini App opens an authenticated same-origin WebSocket through the Control Plane. PCM16 microphone frames are VAD-gated locally and sent to Hakim STT; partial transcripts appear while the user speaks. Final utterances run through Hermes, which keeps the active M_P_A model role, memory, tools, and execution policy. Hakim TTS speaks sentence-sized response chunks, and detected user speech can interrupt the current reply. Hakim credentials stay inside the private voice service. OpenAI Realtime and ElevenLabs are optional separate integrations.
+The Voice Mini App creates a native GPT-Live 1.2 WebRTC session through the authenticated Control Plane. The browser receives only the SDP answer; the permanent OpenAI key stays server-side. GPT-Live uses the natural feminine Egyptian Arabic voice yomna, supports full-duplex audio and interruption, and streams captions to the UI. A trusted sideband WebSocket handles client delegations and sends research, project-memory, MCP, and coding work to the existing Hermes runtime. Hermes keeps the selected M_P_A model role, skills, project scope, DBOS/OpenHands workflows, and GitHub policy. No Hakim speech service is part of this path.
 
 ## Memory and context isolation
 
