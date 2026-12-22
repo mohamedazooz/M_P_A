@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { ConversationProvider, useConversation } from "@elevenlabs/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { AuroraWaveCanvas, type VoiceVisualMode } from "./AuroraWaveCanvas";
-import { getElevenLabsWorkletPaths } from "../elevenlabsWorklets";
 
 function downsampleTo16k(samples: Float32Array, fromRate: number): Float32Array {
   if (fromRate === 16000) return samples;
@@ -22,31 +20,16 @@ function downsampleTo16k(samples: Float32Array, fromRate: number): Float32Array 
   return out;
 }
 
-function encodeWavPCM16(samples: Float32Array): Blob {
-  const sampleRate = 16000;
-  const buffer = new ArrayBuffer(44 + samples.length * 2);
-  const view = new DataView(buffer);
-  const writeStr = (offset: number, value: string) => {
-    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
-  };
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + samples.length * 2, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, samples.length * 2, true);
+function encodePcm16Base64(samples: Float32Array): string {
+  const bytes = new Uint8Array(samples.length * 2);
+  const view = new DataView(bytes.buffer);
   for (let i = 0; i < samples.length; i++) {
-    const v = Math.max(-1, Math.min(1, samples[i]));
-    view.setInt16(44 + i * 2, v < 0 ? v * 0x8000 : v * 0x7fff, true);
+    const sample = Math.max(-1, Math.min(1, samples[i] ?? 0));
+    view.setInt16(i * 2, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
   }
-  return new Blob([buffer], { type: "audio/wav" });
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 1) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary);
 }
 
 type MiniMessage = {
@@ -62,11 +45,7 @@ interface VoiceMiniAppProps {
 }
 
 export function VoiceMiniApp(props: VoiceMiniAppProps) {
-  return (
-    <ConversationProvider>
-      <VoiceMiniAppInner {...props} />
-    </ConversationProvider>
-  );
+  return <VoiceMiniAppInner {...props} />;
 }
 
 function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
@@ -85,18 +64,30 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
   const sessionIdRef = useRef(`miniapp-${Date.now()}`);
   const endedByUserRef = useRef(false);
   const [voicePhase, setVoicePhase] = useState<"idle" | "recording" | "processing" | "speaking">("idle");
+  const [liveConnected, setLiveConnected] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const voicePhaseRef = useRef(voicePhase);
+  voicePhaseRef.current = voicePhase;
+  const liveSocketRef = useRef<WebSocket | null>(null);
+  const liveActiveRef = useRef(false);
+  const mutedRef = useRef(muted);
+  mutedRef.current = muted;
+  const speechActiveRef = useRef(false);
+  const speechDurationMsRef = useRef(0);
+  const silenceDurationMsRef = useRef(0);
+  const commitPendingRef = useRef(false);
+  const transcriptHandlerRef = useRef<(text: string) => void>(() => {});
+  const interruptHandlerRef = useRef<() => void>(() => {});
+  const stopLiveHandlerRef = useRef<() => void>(() => {});
+  const synthesisAbortRef = useRef<AbortController | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recordCtxRef = useRef<AudioContext | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
-  const chunksRef = useRef<Float32Array[]>([]);
   const playbackGenRef = useRef(0);
   const playbackSourceRef = useRef<AudioBufferSourceNode | null>(null);
   const streamAbortRef = useRef<AbortController | null>(null);
   const runIdRef = useRef<string | null>(null);
-  const recordTimerRef = useRef<number | null>(null);
-  const processVoiceTurnRef = useRef<(blob: Blob) => Promise<void>>(async () => {});
-  const workletPaths = getElevenLabsWorkletPaths();
 
   const appendMessage = useCallback((role: MiniMessage["role"], text: string, toolName?: string) => {
     setMessages((prev) => {
@@ -355,39 +346,13 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     },
   };
 
-  const conversation = useConversation({
-    micMuted: muted,
-    workletPaths,
-    clientTools,
-    onConnect: () => {
-      setErrorMsg("");
-      appendMessage("assistant", "أهلاً بيك! أنا سامعك دلوقتي ومعايا كامل الصلاحيات، تأمرني بإيه؟");
-    },
-    onDisconnect: () => {
-      if (endedByUserRef.current) {
-        endedByUserRef.current = false;
-        return;
-      }
-      setErrorMsg("انقطع اتصال الصوت. جرّب تاني، أو افتح من سفاري مباشرة بدل تيليجرام.");
-      setSheetOpen(true);
-    },
-    onMessage: (msg: { message?: string; source?: string; role?: string }) => {
-      if (msg?.message) {
-        const isUser = msg.role === "user" || msg.source === "user";
-        appendMessage(isUser ? "user" : "assistant", msg.message);
-      }
-    },
-    onError: (err: unknown) => {
-      setErrorMsg(typeof err === "string" ? err : "Voice connection error");
-    },
-  });
-
-  const isConnected =
-    voicePhase === "recording" || voicePhase === "speaking" || conversation.status === "connected";
-  const isConnecting = voicePhase === "processing";
+  const isConnected = liveConnected;
+  const isConnecting = voicePhase === "processing" && !liveConnected;
 
   const stopPlayback = () => {
     playbackGenRef.current += 1;
+    synthesisAbortRef.current?.abort();
+    synthesisAbortRef.current = null;
     try {
       playbackSourceRef.current?.stop();
     } catch {
@@ -400,6 +365,8 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
 
   const cancelVoiceTurn = () => {
     playbackGenRef.current += 1;
+    synthesisAbortRef.current?.abort();
+    synthesisAbortRef.current = null;
     streamAbortRef.current?.abort();
     streamAbortRef.current = null;
     try {
@@ -408,10 +375,6 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       // Already ended.
     }
     playbackSourceRef.current = null;
-    if (recordTimerRef.current) {
-      window.clearTimeout(recordTimerRef.current);
-      recordTimerRef.current = null;
-    }
     const runId = runIdRef.current;
     runIdRef.current = null;
     if (runId) {
@@ -426,6 +389,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
   };
 
   const cleanupRecordingNodes = () => {
+    if (processorRef.current) processorRef.current.onaudioprocess = null;
     try {
       processorRef.current?.disconnect();
     } catch {
@@ -440,64 +404,191 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     processorRef.current = null;
     sourceNodeRef.current = null;
     streamRef.current = null;
+    const ctx = recordCtxRef.current;
+    recordCtxRef.current = null;
+    if (ctx && ctx.state !== "closed") void ctx.close().catch(() => {});
   };
 
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Microphone API is unavailable in this browser context (HTTPS or localhost required).");
+      throw new Error("الميكروفون محتاج HTTPS أو localhost علشان يشتغل.");
     }
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    streamRef.current = stream;
-    if (recordCtxRef.current && recordCtxRef.current.state !== "closed") {
-      void recordCtxRef.current.close().catch(() => {});
-      recordCtxRef.current = null;
-    }
-    const AudioCtor =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtor) throw new Error("Web Audio API is unavailable in this browser.");
-    const ctx = new AudioCtor({ sampleRate: 16000 });
-    await ctx.resume().catch(() => {});
-    recordCtxRef.current = ctx;
-    const source = ctx.createMediaStreamSource(stream);
-    const processor = ctx.createScriptProcessor(4096, 1, 1);
-    chunksRef.current = [];
-    processor.onaudioprocess = (event) => {
-      chunksRef.current.push(new Float32Array(event.inputBuffer.getChannelData(0)));
-    };
-    sourceNodeRef.current = source;
-    processorRef.current = processor;
-    source.connect(processor);
-    processor.connect(ctx.destination);
-    setVoicePhase("recording");
-    if (recordTimerRef.current) window.clearTimeout(recordTimerRef.current);
-    recordTimerRef.current = window.setTimeout(() => {
-      recordTimerRef.current = null;
-      if (streamRef.current) {
-        const blob = stopRecordingToBlob();
-        void processVoiceTurnRef.current(blob);
+    if (!csrfRef.current) throw new Error("سجّل دخولك الأول علشان تفتح جلسة الصوت.");
+
+    const wsUrl = new URL(apiUrl("/v1/voice/stream"), window.location.href);
+    wsUrl.protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(wsUrl.toString(), ["mpa.voice.v1", `csrf.${csrfRef.current}`]);
+    socket.binaryType = "arraybuffer";
+    liveSocketRef.current = socket;
+
+    socket.onmessage = (message: MessageEvent<string | ArrayBuffer>) => {
+      if (typeof message.data !== "string") return;
+      let event: Record<string, unknown>;
+      try {
+        event = JSON.parse(message.data) as Record<string, unknown>;
+      } catch {
+        return;
       }
-    }, 30000);
+      const type = String(event.type || "");
+      if (type === "session.created") {
+        liveActiveRef.current = true;
+        setLiveConnected(true);
+        setVoicePhase("recording");
+        setErrorMsg("");
+        appendMessage("assistant", "أهلاً بيك، أنا سامعك. اتكلم براحتك، ولما تسكت هرد عليك.");
+        return;
+      }
+      if (type === "transcription.delta") {
+        const delta = typeof event.text === "string" ? event.text : "";
+        if (delta) setLiveTranscript((current) => current + delta);
+        return;
+      }
+      if (type === "transcription.done") {
+        commitPendingRef.current = false;
+        speechActiveRef.current = false;
+        speechDurationMsRef.current = 0;
+        silenceDurationMsRef.current = 0;
+        const transcript = typeof event.text === "string" ? event.text.trim() : "";
+        setLiveTranscript("");
+        if (transcript) transcriptHandlerRef.current(transcript);
+        return;
+      }
+      if (type === "error") {
+        const messageText = typeof event.message === "string" ? event.message : "حصلت مشكلة في تحويل الصوت.";
+        setErrorMsg(messageText);
+        setSheetOpen(true);
+      }
+    };
+
+    socket.onclose = (event) => {
+      if (liveSocketRef.current !== socket) return;
+      liveSocketRef.current = null;
+      liveActiveRef.current = false;
+      setLiveConnected(false);
+      setLiveTranscript("");
+      cleanupRecordingNodes();
+      if (event.code !== 1000 && event.code !== 1001) {
+        setErrorMsg("اتصال الصوت اتقفل. راجع مفتاح Hakim والصلاحيات وجرب تاني.");
+        setSheetOpen(true);
+      }
+      if (voicePhaseRef.current !== "idle") setVoicePhase("idle");
+    };
+
+    await new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => reject(new Error("الاتصال بخدمة الصوت أخد وقت طويل.")), 12000);
+      socket.addEventListener("open", () => {
+        window.clearTimeout(timeout);
+        resolve();
+      }, { once: true });
+      socket.addEventListener("error", () => {
+        window.clearTimeout(timeout);
+        reject(new Error("مش قادر أوصل بخدمة الصوت. اتأكد إن السيرفر اتحدث."));
+      }, { once: true });
+    });
+
+    try {
+      socket.send(JSON.stringify({
+        type: "session.update",
+        session: { model: "hakim-arab-v2", language: "ar" },
+      }));
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      streamRef.current = stream;
+      const AudioCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+      if (!AudioCtor) throw new Error("المتصفح مش بيدعم Web Audio.");
+      const ctx = new AudioCtor({ sampleRate: 16000 });
+      await ctx.resume();
+      recordCtxRef.current = ctx;
+      const source = ctx.createMediaStreamSource(stream);
+      const processor = ctx.createScriptProcessor(1024, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      processor.onaudioprocess = (audioEvent) => {
+        if (!liveActiveRef.current || socket.readyState !== WebSocket.OPEN || mutedRef.current) {
+          speechDurationMsRef.current = 0;
+          silenceDurationMsRef.current = 0;
+          speechActiveRef.current = false;
+          return;
+        }
+        const samples = downsampleTo16k(
+          audioEvent.inputBuffer.getChannelData(0),
+          audioEvent.inputBuffer.sampleRate || ctx.sampleRate,
+        );
+        if (samples.length === 0) return;
+
+        socket.send(JSON.stringify({
+          type: "input_audio_buffer.append",
+          audio: encodePcm16Base64(samples),
+        }));
+
+        let squareSum = 0;
+        for (let i = 0; i < samples.length; i++) squareSum += samples[i] * samples[i];
+        const rms = Math.sqrt(squareSum / samples.length);
+        const frameMs = (samples.length / 16000) * 1000;
+        if (rms >= 0.018) {
+          silenceDurationMsRef.current = 0;
+          speechDurationMsRef.current += frameMs;
+          if (!speechActiveRef.current && speechDurationMsRef.current >= 120) {
+            speechActiveRef.current = true;
+            if (voicePhaseRef.current === "speaking" || voicePhaseRef.current === "processing") {
+              interruptHandlerRef.current();
+            }
+            setVoicePhase("recording");
+          }
+        } else if (speechActiveRef.current) {
+          silenceDurationMsRef.current += frameMs;
+          if (silenceDurationMsRef.current >= 650 && !commitPendingRef.current) {
+            socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+            commitPendingRef.current = true;
+            speechActiveRef.current = false;
+            speechDurationMsRef.current = 0;
+            silenceDurationMsRef.current = 0;
+          }
+        } else {
+          speechDurationMsRef.current = 0;
+        }
+      };
+      sourceNodeRef.current = source;
+      processorRef.current = processor;
+      source.connect(processor);
+      processor.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      setVoicePhase("recording");
+      setErrorMsg("");
+    } catch (error) {
+      socket.close(1011, "microphone setup failed");
+      cleanupRecordingNodes();
+      throw error;
+    }
   };
 
-  const stopRecordingToBlob = (): Blob => {
-    const rate = recordCtxRef.current?.sampleRate || 16000;
-    if (processorRef.current) processorRef.current.onaudioprocess = null;
+  const stopLiveSession = () => {
+    liveActiveRef.current = false;
+    setLiveConnected(false);
+    commitPendingRef.current = false;
+    speechActiveRef.current = false;
+    const socket = liveSocketRef.current;
+    liveSocketRef.current = null;
+    if (socket && socket.readyState < WebSocket.CLOSING) socket.close(1000, "owner ended voice session");
     cleanupRecordingNodes();
-    const total = chunksRef.current.reduce((acc, c) => acc + c.length, 0);
-    const all = new Float32Array(total);
-    let offset = 0;
-    for (const chunk of chunksRef.current) {
-      all.set(chunk, offset);
-      offset += chunk.length;
-    }
-    chunksRef.current = [];
-    return encodeWavPCM16(downsampleTo16k(all, rate));
+    cancelVoiceTurn();
+    setLiveTranscript("");
+    setVoicePhase("idle");
   };
+  stopLiveHandlerRef.current = stopLiveSession;
 
   const playSynthesizedText = async (text: string, gen: number) => {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed || gen !== playbackGenRef.current) return;
     let ctx = recordCtxRef.current;
     if (!ctx || ctx.state === "closed") {
       const AudioCtor =
@@ -508,8 +599,11 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
         recordCtxRef.current = ctx;
       }
     }
+    const controller = new AbortController();
+    synthesisAbortRef.current = controller;
     const res = await fetch(apiUrl("/v1/voice/synthesize"), {
       method: "POST",
+      signal: controller.signal,
       credentials: "same-origin",
       headers: {
         "Content-Type": "application/json",
@@ -517,7 +611,10 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       },
       body: JSON.stringify({ text: trimmed }),
     });
-    if (!res.ok || !res.body) throw new Error(`Voice service HTTP ${res.status}`);
+    if (!res.ok || !res.body) {
+      if (synthesisAbortRef.current === controller) synthesisAbortRef.current = null;
+      throw new Error(`Voice service HTTP ${res.status}`);
+    }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
     let buffer = "";
@@ -554,7 +651,8 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
         // Skip a bad chunk instead of aborting the whole reply.
       }
     };
-    for (;;) {
+    try {
+      for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       if (gen !== playbackGenRef.current) {
@@ -574,6 +672,9 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
         if (gen !== playbackGenRef.current) break;
         newline = buffer.indexOf("\n");
       }
+      }
+    } finally {
+      if (synthesisAbortRef.current === controller) synthesisAbortRef.current = null;
     }
   };
 
@@ -586,7 +687,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       await playSynthesizedText(text, gen);
     } finally {
       if (gen === playbackGenRef.current) {
-        setVoicePhase((prev) => (prev === "speaking" ? "idle" : prev));
+        setVoicePhase((prev) => (prev === "speaking" ? (liveActiveRef.current ? "recording" : "idle") : prev));
       }
     }
   };
@@ -738,70 +839,24 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     } finally {
       if (gen === playbackGenRef.current) {
         setBusy(false);
-        setVoicePhase((prev) => (prev === "processing" || prev === "speaking" ? "idle" : prev));
+        setVoicePhase((prev) => (
+          prev === "processing" || prev === "speaking"
+            ? (liveActiveRef.current ? "recording" : "idle")
+            : prev
+        ));
       }
     }
   };
 
-  const processVoiceTurn = async (wavBlob: Blob) => {
-    setBusy(true);
-    setVoicePhase("processing");
-    try {
-      const res = await fetch(apiUrl("/v1/voice/transcribe"), {
-        method: "POST",
-        credentials: "same-origin",
-        headers: {
-          "Content-Type": "audio/wav",
-          ...(csrfRef.current ? { "X-CSRF-Token": csrfRef.current } : {}),
-        },
-        body: wavBlob,
-      });
-      const data = (await res.json().catch(() => ({}))) as { text?: string; detail?: string };
-      if (!res.ok) throw new Error(data.detail || `Transcription HTTP ${res.status}`);
-      const text = String(data.text || "").trim();
-      if (!text) {
-        setErrorMsg("مسمعتش حاجة، جرّب تاني.");
-        return;
-      }
-      appendMessage("user", text);
-      await runVoiceChat(text);
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : "Voice turn failed");
-      setSheetOpen(true);
-    } finally {
-      setBusy(false);
-      setVoicePhase((prev) => (prev === "processing" ? "idle" : prev));
-    }
+  transcriptHandlerRef.current = (transcript) => {
+    appendMessage("user", transcript);
+    void runVoiceChat(transcript);
   };
-  processVoiceTurnRef.current = processVoiceTurn;
+  interruptHandlerRef.current = () => {
+    cancelVoiceTurn();
+    setVoicePhase("recording");
+  };
 
-  const toggleVoice = async () => {
-    setErrorMsg("");
-    if (voicePhase === "recording") {
-      if (recordTimerRef.current) {
-        window.clearTimeout(recordTimerRef.current);
-        recordTimerRef.current = null;
-      }
-      const blob = stopRecordingToBlob();
-      void processVoiceTurn(blob);
-      return;
-    }
-    if (voicePhase === "speaking" || voicePhase === "processing") {
-      cancelVoiceTurn();
-      return;
-    }
-    if (authStatus !== "ready") {
-      setErrorMsg("Sign in first with your owner password below (or open inside Telegram).");
-      return;
-    }
-    try {
-      await startRecording();
-    } catch (err) {
-      cleanupRecordingNodes();
-      setErrorMsg(err instanceof Error ? err.message : "Unable to start microphone");
-      setSheetOpen(true);
-    }
-  };
   const sendTextPrompt = async (event: FormEvent) => {
     event.preventDefault();
     const text = prompt.trim();
@@ -890,6 +945,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
               </button>
             </form>
           )}
+          {liveTranscript && <p className="miniapp-eyebrow" dir="rtl">{liveTranscript}</p>}
           {errorMsg && <p className="miniapp-error">{errorMsg}</p>}
         </div>
       </section>
@@ -932,7 +988,6 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
             type="button"
             className={`miniapp-wave-btn ${isConnected ? "active" : ""}`}
             onClick={() => void toggleVoice()}
-            disabled={isConnecting}
             aria-label={isConnected ? "End live voice" : "Start live voice"}
           >
             <span /><span /><span /><span /><span />
