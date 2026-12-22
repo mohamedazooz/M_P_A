@@ -670,6 +670,18 @@ async def create_live_session(
         "session": {
             "model": settings.live_model,
             "instructions": instructions,
+            "input": [
+                {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": "ابدئي الجلسة بتحية مصرية قصيرة وطبيعية. عرّفي نفسك باسم ليلى، ثم اسألي المستخدم كيف تساعديه اليوم. بعد التحية توقفي واسمعي، ولا تبدئي أي مهمة أو إجراء قبل سماع طلب واضح.",
+                        }
+                    ],
+                }
+            ],
             "audio": {"output": {"voice": settings.live_voice}},
             "speech_eagerness": "medium",
             "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
