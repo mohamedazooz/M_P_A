@@ -2,25 +2,16 @@
 
 ## Interaction paths
 
-M_P_A currently has two mediated conversation paths:
+M_P_A has two primary mediated conversation paths:
 
 - **Text chat** — browser session to the Control Plane, then Hermes API Server. Hermes can discover projects and start/inspect/cancel durable coding tasks through the authenticated M_P_A MCP bridge.
-- **Live voice** — browser requests a short-lived Realtime client secret from the Control Plane, connects over WebRTC, and handles function calls in the authenticated web client.
+- **Live voice** — the browser keeps a microphone open and sends locally VAD-gated PCM16 frames over an authenticated same-origin WebSocket. The Control Plane proxies frames to Hakim's Arabic STT stream; final transcripts start Hermes runs, whose sentence deltas are spoken through Hakim TTS. The browser can interrupt playback and cancel the active Hermes run.
 
-The browser never receives the permanent OpenAI API key, Hermes API server key, Control Plane service token, OpenHands API key, or GitHub credentials.
+The browser never receives the Hakim API key, permanent OpenAI API key, Hermes API server key, Control Plane service token, OpenHands API key, or GitHub credentials.
 
-## Live voice tools
+## Live voice execution
 
-The Realtime session exposes:
-
-- `delegate_to_hermes` for general research, planning, and conversation
-- `list_projects` to discover registered project slugs
-- `start_coding_task` for durable repository changes
-- `get_coding_task` to inspect status/result
-- `cancel_coding_task` to request cancellation
-- Hermes run status and stop tools for short-lived Hermes executions
-
-The selected project slug may be passed into the Realtime session. Otherwise the assistant must discover projects and ask when the target is ambiguous.
+The browser does not run a separate voice-agent tool list. Every completed speech turn is passed into the primary Hermes API/runtime, so the active Hermes profile, model role, skills, M_P_A MCP bridge, project-scoped memory, and DBOS/OpenHands coding workflows remain the same as text chat. Project selection and ambiguity handling are therefore governed by Hermes and the existing Control Plane policies, not by a second voice agent.
 
 ## Durable coding path
 
