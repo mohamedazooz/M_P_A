@@ -14,12 +14,13 @@ from typing import Annotated, Any
 import httpx
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import inspect, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.middleware.sessions import SessionMiddleware
+from websockets.asyncio.client import connect as websocket_connect
 
 from .auth import require_authenticated_read, require_authenticated_write
 from .config import get_settings
@@ -777,6 +778,100 @@ async def create_elevenlabs_conversation_token(
     if isinstance(conversation_id, str) and conversation_id:
         result["conversation_id"] = conversation_id
     return result
+
+
+@app.websocket("/v1/voice/stream")
+async def voice_stream(websocket: WebSocket) -> None:
+    """Authenticate the owner browser and relay Hakim STT without exposing provider keys."""
+    session = websocket.scope.get("session", {})
+    protocols = websocket.scope.get("subprotocols", [])
+    csrf_protocol = next(
+        (value for value in protocols if isinstance(value, str) and value.startswith("csrf.")),
+        "",
+    )
+    expected_csrf = session.get("csrf_token") if isinstance(session, dict) else None
+    origin = websocket.headers.get("origin", "")
+    host = websocket.headers.get("host", "")
+
+    if (
+        session.get("user_id") != "owner"
+        or not isinstance(expected_csrf, str)
+        or not csrf_protocol
+        or not secrets.compare_digest(csrf_protocol[5:], expected_csrf)
+    ):
+        await websocket.close(code=4401, reason="authenticated owner session and CSRF token required")
+        return
+    if origin and (not host or urlsplit(origin).netloc.lower() != host.lower()):
+        await websocket.close(code=4403, reason="cross-origin voice connection rejected")
+        return
+
+    settings = get_settings()
+    service_token = settings.api_token.get_secret_value().strip()
+    voice_url = settings.voice_service_url.rstrip("/")
+    if not service_token or not voice_url.startswith(("http://", "https://")):
+        await websocket.close(code=1013, reason="voice service is not configured")
+        return
+
+    upstream_url = "ws://" + voice_url[7:] if voice_url.startswith("http://") else "wss://" + voice_url[8:]
+    upstream_url += "/stt-stream"
+    await websocket.accept(subprotocol="mpa.voice.v1")
+
+    try:
+        async with websocket_connect(
+            upstream_url,
+            additional_headers={"X-Api-Token": service_token},
+            open_timeout=10,
+            ping_interval=20,
+            ping_timeout=20,
+            max_size=2 * 1024 * 1024,
+        ) as upstream:
+            async def browser_to_voice() -> None:
+                while True:
+                    message = await websocket.receive()
+                    if message.get("type") == "websocket.disconnect":
+                        return
+                    text_frame = message.get("text")
+                    if isinstance(text_frame, str):
+                        await upstream.send(text_frame)
+                    elif message.get("bytes") is not None:
+                        await websocket.close(code=1003, reason="JSON text frames required")
+                        return
+
+            async def voice_to_browser() -> None:
+                async for message in upstream:
+                    if isinstance(message, str):
+                        await websocket.send_text(message)
+                    else:
+                        await websocket.send_bytes(message)
+
+            tasks = {
+                asyncio.create_task(browser_to_voice()),
+                asyncio.create_task(voice_to_browser()),
+            }
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                error = task.exception()
+                if error and not isinstance(error, WebSocketDisconnect):
+                    raise error
+    except WebSocketDisconnect:
+        return
+    except Exception:
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "code": "voice_service_unavailable",
+                "message": "خدمة الصوت مش متاحة دلوقتي. جرّب تاني.",
+            })
+        except Exception:
+            pass
+        try:
+            await websocket.close(code=1011, reason="voice service unavailable")
+        except Exception:
+            pass
+
 
 
 class VoiceSynthesizeRequest(BaseModel):
