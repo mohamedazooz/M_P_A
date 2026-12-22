@@ -21,7 +21,7 @@ Set `OPENROUTER_API_KEY` in the local, ignored `.env`. Do not paste it into sour
 
 ### Realtime voice
 
-The HTML5 interface's WebRTC Realtime path is separate from agent inference. It still requires a direct provider that supports short-lived Realtime client secrets; OpenRouter's ordinary chat-completions API is not a drop-in replacement for that WebRTC credential flow. Leave voice unavailable until `OPENAI_API_KEY` is configured. Text chat and coding agents use OpenRouter.
+The default Voice Mini App uses Hakim for realtime Arabic STT/TTS and Hermes for all agent reasoning, memory, tool calls, and execution. Configure `HAKIM_API_KEY` plus the stable Egyptian TTS voice ID in the server-side `.env`; the browser never receives that key. OpenAI WebRTC Realtime remains an optional alternative and still requires a direct provider credential—OpenRouter chat-completions credentials are not a drop-in replacement for Realtime client secrets. Text chat and coding agents continue to use the model role selected in M_P_A Settings.
 
 ## Software factory roles
 
