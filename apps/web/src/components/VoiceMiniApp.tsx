@@ -62,7 +62,6 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
   const csrfRef = useRef("");
   csrfRef.current = csrf;
   const sessionIdRef = useRef(`miniapp-${Date.now()}`);
-  const endedByUserRef = useRef(false);
   const [voicePhase, setVoicePhase] = useState<"idle" | "recording" | "processing" | "speaking">("idle");
   const [liveConnected, setLiveConnected] = useState(false);
   const [liveTranscript, setLiveTranscript] = useState("");
@@ -229,121 +228,6 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     } finally {
       setLoginBusy(false);
     }
-  };
-
-  // Full-permission Client Tools exposed to ElevenLabs ConvAI
-  const clientTools = {
-    system_status: async () => {
-      appendMessage("tool", "Checking full VPS & services status...", "system_status");
-      const data = await callControlPlane("GET", "/v1/system/status");
-      return JSON.stringify(data);
-    },
-    list_incidents: async (params?: { limit?: number }) => {
-      const limit = params?.limit ?? 10;
-      appendMessage("tool", `Fetching recent incidents (limit ${limit})...`, "list_incidents");
-      const data = await callControlPlane("GET", `/v1/system/incidents?limit=${limit}`);
-      return JSON.stringify(data);
-    },
-    delegate_to_hermes: async (params: { input: string; project_slug?: string; mode?: "chat" | "plan_execute" }) => {
-      appendMessage("tool", `Hermes (${params.mode || "chat"}): ${params.input}`, "delegate_to_hermes");
-      const { runState } = await runHermesAndWait(params.input, params.project_slug || null, params.mode || "chat");
-      return JSON.stringify(runState);
-    },
-    get_hermes_run: async (params: { run_id: string }) => {
-      appendMessage("tool", `Checking Hermes run ${params.run_id}...`, "get_hermes_run");
-      return JSON.stringify(await callControlPlane("GET", `/v1/hermes/runs/${encodeURIComponent(params.run_id)}`));
-    },
-    create_project_plan: async (params: { project_slug: string; title: string; summary: string; items_json?: string }) => {
-      appendMessage("tool", `Creating plan "${params.title}" for ${params.project_slug}...`, "create_project_plan");
-      let items: Array<{ title: string; description?: string; priority?: string }> = [];
-      if (params.items_json) {
-        try {
-          const parsed = JSON.parse(params.items_json);
-          if (Array.isArray(parsed)) items = parsed;
-        } catch {
-          items = [{ title: params.title, description: params.summary, priority: "high" }];
-        }
-      }
-      if (items.length === 0) items = [{ title: params.title, description: params.summary, priority: "high" }];
-      return JSON.stringify(await callControlPlane("POST", `/v1/projects/${encodeURIComponent(params.project_slug)}/plans`, {
-        title: params.title,
-        summary: params.summary,
-        items,
-      }));
-    },
-    get_agents_config: async () => {
-      appendMessage("tool", "Checking agent profiles & orchestration modes...", "get_agents_config");
-      return JSON.stringify(await callControlPlane("GET", "/v1/agents/config"));
-    },
-    list_projects: async () => {
-      appendMessage("tool", "Listing registered projects...", "list_projects");
-      return JSON.stringify(await callControlPlane("GET", "/v1/projects"));
-    },
-    create_project: async (params: { slug: string; name: string; repository_url: string; default_branch?: string }) => {
-      appendMessage("tool", `Registering project ${params.slug}...`, "create_project");
-      return JSON.stringify(await callControlPlane("POST", "/v1/projects", {
-        slug: params.slug,
-        name: params.name,
-        repository_url: params.repository_url,
-        default_branch: params.default_branch || "main",
-      }));
-    },
-    search_project_memory: async (params: { project_slug: string; query?: string }) => {
-      appendMessage("tool", `Searching memory in ${params.project_slug}...`, "search_project_memory");
-      const q = params.query ? `?query=${encodeURIComponent(params.query)}` : "";
-      return JSON.stringify(await callControlPlane("GET", `/v1/projects/${encodeURIComponent(params.project_slug)}/memory${q}`));
-    },
-    save_project_memory: async (params: { project_slug: string; title: string; content: string }) => {
-      appendMessage("tool", `Saving memory to ${params.project_slug}: ${params.title}`, "save_project_memory");
-      return JSON.stringify(await callControlPlane("POST", `/v1/projects/${encodeURIComponent(params.project_slug)}/memory`, {
-        title: params.title,
-        content: params.content,
-        memory_type: "note",
-      }));
-    },
-    list_project_plans: async (params: { project_slug: string }) => {
-      appendMessage("tool", `Listing plans for ${params.project_slug}...`, "list_project_plans");
-      return JSON.stringify(await callControlPlane("GET", `/v1/projects/${encodeURIComponent(params.project_slug)}/plans`));
-    },
-    approve_project_plan: async (params: { plan_id: string }) => {
-      appendMessage("tool", `Approving plan ${params.plan_id}...`, "approve_project_plan");
-      return JSON.stringify(await callControlPlane("POST", `/v1/plans/${encodeURIComponent(params.plan_id)}/approve`, {}));
-    },
-    execute_project_plan: async (params: { plan_id: string }) => {
-      appendMessage("tool", `Executing plan ${params.plan_id}...`, "execute_project_plan");
-      return JSON.stringify(await callControlPlane("POST", `/v1/plans/${encodeURIComponent(params.plan_id)}/execute`, {}));
-    },
-    start_coding_task: async (params: { project_slug: string; prompt: string }) => {
-      appendMessage("tool", `Starting OpenHands coding task on ${params.project_slug}...`, "start_coding_task");
-      return JSON.stringify(await callControlPlane("POST", "/v1/tasks", {
-        project_slug: params.project_slug,
-        prompt: params.prompt,
-      }));
-    },
-    get_coding_task: async (params: { task_id: string }) => {
-      appendMessage("tool", `Checking coding task ${params.task_id}...`, "get_coding_task");
-      return JSON.stringify(await callControlPlane("GET", `/v1/tasks/${encodeURIComponent(params.task_id)}`));
-    },
-    list_coding_tasks: async () => {
-      appendMessage("tool", "Listing recent coding tasks...", "list_coding_tasks");
-      return JSON.stringify(await callControlPlane("GET", "/v1/tasks"));
-    },
-    cancel_coding_task: async (params: { task_id: string }) => {
-      appendMessage("tool", `Cancelling task ${params.task_id}...`, "cancel_coding_task");
-      return JSON.stringify(await callControlPlane("POST", `/v1/tasks/${encodeURIComponent(params.task_id)}/cancel`, {}));
-    },
-    list_models: async () => {
-      appendMessage("tool", "Listing model roles & providers...", "list_models");
-      return JSON.stringify(await callControlPlane("GET", "/v1/models/roles"));
-    },
-    list_skills: async () => {
-      appendMessage("tool", "Listing agent skills...", "list_skills");
-      return JSON.stringify(await callControlPlane("GET", "/v1/skills"));
-    },
-    integrations_status: async () => {
-      appendMessage("tool", "Checking Kaggle, HuggingFace & integrations...", "integrations_status");
-      return JSON.stringify(await callControlPlane("GET", "/v1/integrations/status"));
-    },
   };
 
   const isConnected = liveConnected;
@@ -565,7 +449,7 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       setVoicePhase("recording");
       setErrorMsg("");
     } catch (error) {
-      socket.close(1011, "microphone setup failed");
+      socket.close(4001, "microphone setup failed");
       cleanupRecordingNodes();
       throw error;
     }
@@ -857,6 +741,29 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
     setVoicePhase("recording");
   };
 
+  const toggleVoice = async () => {
+    setErrorMsg("");
+    if (liveSocketRef.current && liveSocketRef.current.readyState < WebSocket.CLOSING) {
+      stopLiveHandlerRef.current();
+      return;
+    }
+    if (authStatus !== "ready") {
+      setErrorMsg("سجّل دخولك الأول علشان تفتح المحادثة الصوتية.");
+      return;
+    }
+    setVoicePhase("processing");
+    try {
+      await startRecording();
+    } catch (error) {
+      cleanupRecordingNodes();
+      setVoicePhase("idle");
+      setErrorMsg(error instanceof Error ? error.message : "مش قادر أشغل الميكروفون.");
+      setSheetOpen(true);
+    }
+  };
+
+  useEffect(() => () => stopLiveHandlerRef.current(), []);
+
   const sendTextPrompt = async (event: FormEvent) => {
     event.preventDefault();
     const text = prompt.trim();
@@ -893,12 +800,12 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
 
   const headline =
     visualMode === "speaking"
-      ? "I'm speaking..."
+      ? "برد عليك..."
       : visualMode === "listening"
-        ? "Listening to you..."
+        ? "سامعك، اتكلم براحتك..."
         : visualMode === "thinking"
-          ? "Searching & executing..."
-          : "How can I help you today?";
+          ? "بفكر وبنفذ طلبك..."
+          : "قولّي محتاج إيه؟";
 
   return (
     <main className="miniapp-shell">
