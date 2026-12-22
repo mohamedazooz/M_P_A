@@ -4,7 +4,7 @@ This document describes the optional ElevenLabs voice provider and LangSmith tra
 
 ## ElevenLabs voice
 
-M_P_A keeps OpenAI Realtime as the default voice path. ElevenLabs is an optional second provider.
+M_P_A's default Voice Mini App path is Hakim streaming STT/TTS with Hermes as the sole conversational agent. OpenAI Realtime and ElevenLabs are optional alternative integrations.
 
 Configure only these variables in the local, ignored `.env` file:
 
@@ -79,7 +79,7 @@ The free Hakim prototype tier currently advertises 10,000 monthly credits, a 10-
 
 Hermes uses the model role already selected in M_P_A Settings. The repository's documented default is OpenRouter Particle-1 Free, but a different configured role/provider may have its own usage charges; verify the active role before assuming every inference is free. Hakim handles only speech recognition and speech generation, not the agent's reasoning or project tools.
 
-The voice UI is turn-based push-to-talk: start recording, stop/speak, then it streams Hermes answer text and plays sentence-sized audio segments. It is not the OpenAI full-duplex Realtime session; that separate WebRTC path still requires a Realtime-capable paid provider credential. Hakim STT itself offers a WebSocket streaming API; a later UI upgrade can use it for partial live captions and hands-free VAD without changing Hermes as the brain.
+The Voice Mini App uses a continuous microphone session, partial Hakim transcripts, local VAD, Hermes-run replies, sentence-sized Hakim TTS chunks, and barge-in cancellation. OpenAI Realtime remains an optional separate WebRTC path and still requires its own provider credential.
 
 Official references:
 - [Hakim pricing](https://tryhakim.ai/en/pricing)
