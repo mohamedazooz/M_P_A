@@ -398,7 +398,18 @@ function VoiceMiniAppInner({ apiUrl, onOpenFullDashboard }: VoiceMiniAppProps) {
       const silentGain = ctx.createGain();
       silentGain.gain.value = 0;
       processor.onaudioprocess = (audioEvent) => {
-        if (!liveActiveRef.current || socket.readyState !== WebSocket.OPEN || mutedRef.current) {
+        if (!liveActiveRef.current || socket.readyState !== WebSocket.OPEN) {
+          speechDurationMsRef.current = 0;
+          silenceDurationMsRef.current = 0;
+          speechActiveRef.current = false;
+          preRollFramesRef.current = [];
+          return;
+        }
+        if (mutedRef.current) {
+          if (speechActiveRef.current && !commitPendingRef.current) {
+            socket.send(JSON.stringify({ type: "input_audio_buffer.commit" }));
+            commitPendingRef.current = true;
+          }
           speechDurationMsRef.current = 0;
           silenceDurationMsRef.current = 0;
           speechActiveRef.current = false;
