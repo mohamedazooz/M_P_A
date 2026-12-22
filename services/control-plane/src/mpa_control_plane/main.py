@@ -241,19 +241,16 @@ async def system_status(
         "voice": {
             "ready": bool(
                 voice_status == "ok"
-                and (
-                    voice_data.get("hakim_stt_enabled")
-                    or voice_data.get("whisper_ready")
-                )
+                and voice_data.get("hakim_stt_enabled")
                 and (
                     voice_data.get("hakim_egyptian_tts_configured")
                     or voice_data.get("piper_ready")
                 )
             ),
             "service_status": voice_status,
-            "stt_ready": bool(voice_data.get("hakim_stt_enabled") or voice_data.get("whisper_ready")),
+            "stt_ready": bool(voice_data.get("hakim_stt_enabled")),
             "tts_ready": bool(voice_data.get("hakim_egyptian_tts_configured") or voice_data.get("piper_ready")),
-            "provider": "hakim" if voice_data.get("hakim_stt_enabled") else "local-fallback",
+            "provider": "hakim" if voice_data.get("hakim_stt_enabled") else "unavailable",
             "local_fallback_enabled": bool(voice_data.get("local_fallback_enabled")),
         },
         "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
