@@ -22,7 +22,8 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 import numpy as np
-from fastapi import FastAPI, Header, HTTPException, Request, Response, status
+from fastapi import FastAPI, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
+from websockets.asyncio.client import connect as websocket_connect
 from pydantic import BaseModel, Field
 
 from hakim import hakim_voice
@@ -247,6 +248,78 @@ async def healthz() -> dict[str, object]:
         "hakim_egyptian_tts_configured": hakim_voice.egyptian_tts_configured,
         "local_fallback_enabled": LOCAL_FALLBACK_ENABLED,
     }
+
+
+@app.websocket("/stt-stream")
+async def stt_stream(websocket: WebSocket) -> None:
+    """Privately proxy the browser's realtime STT frames to Hakim."""
+    supplied = websocket.headers.get("x-api-token", "")
+    if not API_TOKEN or not secrets.compare_digest(supplied, API_TOKEN):
+        await websocket.close(code=4401, reason="invalid service token")
+        return
+    if not hakim_voice.enabled:
+        await websocket.close(code=1013, reason="Hakim STT is not configured")
+        return
+
+    await websocket.accept(subprotocol="mpa-hakim-stt-v1")
+    api_key = hakim_voice.api_key
+    upstream_url = "wss://api.tryhakim.ai/v1/audio/transcriptions/stream"
+    try:
+        async with websocket_connect(
+            upstream_url,
+            additional_headers={"Authorization": f"Bearer {api_key}"},
+            open_timeout=10,
+            ping_interval=20,
+            ping_timeout=20,
+            max_size=2 * 1024 * 1024,
+        ) as upstream:
+            async def browser_to_hakim() -> None:
+                while True:
+                    message = await websocket.receive()
+                    if message.get("type") == "websocket.disconnect":
+                        return
+                    text_frame = message.get("text")
+                    if isinstance(text_frame, str):
+                        await upstream.send(text_frame)
+                    elif message.get("bytes") is not None:
+                        await websocket.close(code=1003, reason="JSON text frames required")
+                        return
+
+            async def hakim_to_browser() -> None:
+                async for message in upstream:
+                    if isinstance(message, str):
+                        await websocket.send_text(message)
+                    else:
+                        await websocket.send_bytes(message)
+
+            tasks = {
+                asyncio.create_task(browser_to_hakim()),
+                asyncio.create_task(hakim_to_browser()),
+            }
+            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            for task in done:
+                error = task.exception()
+                if error and not isinstance(error, WebSocketDisconnect):
+                    raise error
+    except WebSocketDisconnect:
+        return
+    except Exception as exc:
+        LOGGER.warning("Hakim realtime STT bridge failed (%s)", exc)
+        try:
+            await websocket.send_json({
+                "type": "error",
+                "code": "upstream_unavailable",
+                "message": "تعذر الاتصال بخدمة الصوت. جرّب تاني.",
+            })
+        except Exception:
+            pass
+        try:
+            await websocket.close(code=1011, reason="voice upstream unavailable")
+        except Exception:
+            pass
 
 
 @app.post("/transcribe")
