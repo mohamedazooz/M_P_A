@@ -1,5 +1,8 @@
 from types import SimpleNamespace
 
+import pytest
+from starlette.websockets import WebSocketDisconnect
+
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
@@ -64,6 +67,17 @@ class FakeElevenLabsClient:
     async def get(self, url: str, *, headers: dict, params: dict) -> FakeElevenLabsResponse:
         type(self).last_request = {"url": url, "headers": headers, "params": params}
         return FakeElevenLabsResponse()
+
+
+def test_voice_stream_requires_authenticated_owner_and_csrf() -> None:
+    with pytest.raises(WebSocketDisconnect) as disconnected:
+        with client.websocket_connect(
+            "/v1/voice/stream",
+            subprotocols=["mpa.voice.v1"],
+        ):
+            pass
+
+    assert disconnected.value.code == 4401
 
 
 def test_health_is_public() -> None:
