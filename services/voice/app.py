@@ -18,6 +18,9 @@ import urllib.request
 import wave
 
 from hakim import hakim_voice
+
+LOCAL_FALLBACK_DEFAULT = "false" if hakim_voice.egyptian_tts_configured else "true"
+LOCAL_FALLBACK_ENABLED = os.environ.get("MPA_VOICE_LOCAL_FALLBACK", LOCAL_FALLBACK_DEFAULT).strip().lower() in {"1", "true", "yes", "on"}
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -66,6 +69,10 @@ def _download(url: str, dest: Path) -> None:
 
 
 def _load_models() -> None:
+    if not LOCAL_FALLBACK_ENABLED:
+        LOGGER.info("Local Whisper/Piper fallback disabled; using configured cloud voice providers")
+        _state["ready"] = True
+        return
     _download(PIPER_MODEL_URL, PIPER_MODEL_PATH)
     _download(PIPER_MODEL_URL + ".json", PIPER_CONFIG_PATH)
     try:
@@ -184,6 +191,8 @@ def _transcribe_gemini(data: bytes) -> str | None:
 
 def _run_transcribe(audio: np.ndarray) -> dict[str, object]:
     model = _state["whisper_model"]
+    if model is None:
+        raise RuntimeError("Hakim/Gemini STT failed and local Whisper fallback is disabled")
     segments, info = model.transcribe(
         audio,
         language="ar",
@@ -234,6 +243,7 @@ async def healthz() -> dict[str, object]:
         "piper_ready": _state["piper_voice"] is not None,
         "hakim_stt_enabled": hakim_voice.enabled,
         "hakim_egyptian_tts_configured": hakim_voice.egyptian_tts_configured,
+        "local_fallback_enabled": LOCAL_FALLBACK_ENABLED,
     }
 
 
