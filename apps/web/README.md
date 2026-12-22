@@ -1,6 +1,6 @@
 # M_P_A Web Client
 
-The web client provides owner login, Hermes text chat, live task/run events, and a full-duplex WebRTC voice surface.
+The web client provides owner login, Hermes text chat, live task/run events, and a full-duplex Hakim STT/TTS voice surface backed by Hermes.
 
 ## Local development
 
@@ -15,7 +15,7 @@ Vite proxies /v1 and /healthz to the local Control Plane. The browser uses an Ht
 
 The Dockerfile builds static assets and serves them with Nginx. Nginx proxies /v1 to the private Control Plane and disables buffering for SSE run events. The web container is published only on loopback; terminate TLS at the host reverse proxy before exposing it publicly.
 
-Live voice requires HTTPS (localhost is also a secure context), microphone permission, and a configured server-side OPENAI_API_KEY.
+Hakim live voice requires HTTPS (localhost is also a secure context), microphone permission, HAKIM_API_KEY, and the stable voice ID for an Egyptian Hakim preset in the server-side .env. The browser never receives the Hakim key. OpenAI Realtime remains optional.
 
 ## Note
 This change was made via automated build/PR workflow.
