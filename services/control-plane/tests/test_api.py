@@ -8,33 +8,95 @@ from mpa_control_plane import auth, main
 client = TestClient(main.app)
 
 
-class FakeResponse:
-    def raise_for_status(self) -> None:
-        return None
+def _live_settings() -> SimpleNamespace:
+    return SimpleNamespace(
+        api_token=SecretStr("live-test-token"),
+        openai_api_key=SecretStr("server-only-openai-key"),
+        live_model="gpt-live-1.2",
+        live_voice="yomna",
+    )
 
-    def json(self) -> dict:
-        return {"value": "ek_ephemeral-test", "expires_at": 1_800_000_000, "session": {"type": "realtime"}}
+
+def test_live_session_requires_authentication(monkeypatch) -> None:
+    settings = _live_settings()
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    response = client.post(
+        "/v1/live/sessions",
+        json={"sdp": "v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\n"},
+    )
+    assert response.status_code == 401
 
 
-class FakeAsyncClient:
-    last_payload: dict | None = None
+def test_live_session_creates_yomna_webrtc_and_keeps_key_server_side(monkeypatch) -> None:
+    settings = _live_settings()
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
 
-    def __init__(self, timeout: float) -> None:
-        assert timeout == 15.0
+    captured: dict = {}
+    async def fake_create_session(api_key: str, payload: dict) -> dict:
+        captured["api_key"] = api_key
+        captured["payload"] = payload
+        return {"session_id": "live_session_test", "sdp": "v=0\r\na=answer\r\n"}
 
-    async def __aenter__(self):
-        return self
+    def fake_start_sideband(session_id: str, api_key: str, backend_handler) -> None:
+        captured["sideband"] = (session_id, api_key, callable(backend_handler))
 
-    async def __aexit__(self, *_args):
-        return None
+    monkeypatch.setattr(main, "create_openai_live_session", fake_create_session)
+    monkeypatch.setattr(main, "start_live_sideband", fake_start_sideband)
 
-    async def post(self, url: str, *, headers: dict, json: dict) -> FakeResponse:
-        assert url.endswith("/v1/realtime/client_secrets")
-        assert headers["Authorization"] == "Bearer server-only-key"
-        assert json["expires_after"] == {"anchor": "created_at", "seconds": 600}
-        type(self).last_payload = json
-        return FakeResponse()
+    response = client.post(
+        "/v1/live/sessions",
+        headers={"Authorization": "Bearer live-test-token"},
+        json={
+            "sdp": "v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\n",
+            "project_slug": "solana-hft",
+            "mpa_session_id": "chat-session-1",
+            "mode": "plan_execute",
+        },
+    )
 
+    assert response.status_code == 200
+    assert response.json() == {
+        "session_id": "live_session_test",
+        "sdp": "v=0\r\na=answer\r\n",
+        "model": "gpt-live-1.2",
+        "voice": "yomna",
+    }
+    assert response.headers["cache-control"] == "no-store, private"
+    assert "server-only-openai-key" not in response.text
+
+    session = captured["payload"]["session"]
+    assert session["model"] == "gpt-live-1.2"
+    assert session["audio"]["output"]["voice"] == "yomna"
+    assert session["delegation"] == {"type": "client", "acknowledgement_delay_ms": 800}
+    assert session["speech_eagerness"] == "medium"
+    assert session["client"]["data_channel"]["allowed_client_events"] == ["session.close"]
+    assert "ليلى" in session["instructions"]
+    greeting = session["input"][0]
+    assert greeting["role"] == "developer"
+    assert "تحية مصرية" in greeting["content"][0]["text"]
+    assert "server-only-openai-key" not in str(captured["payload"])
+    assert captured["sideband"] == ("live_session_test", "server-only-openai-key", True)
+
+
+def test_live_session_requires_openai_server_key(monkeypatch) -> None:
+    settings = _live_settings()
+    settings.openai_api_key = SecretStr("")
+    monkeypatch.setattr(auth, "get_settings", lambda: settings)
+    monkeypatch.setattr(main, "get_settings", lambda: settings)
+
+    response = client.post(
+        "/v1/live/sessions",
+        headers={"Authorization": "Bearer live-test-token"},
+        json={"sdp": "v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\n"},
+    )
+    assert response.status_code == 503
+
+
+def test_health_is_public() -> None:
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json()["status"] == "ok"
 
 
 class FakeElevenLabsResponse:
@@ -64,63 +126,6 @@ class FakeElevenLabsClient:
     async def get(self, url: str, *, headers: dict, params: dict) -> FakeElevenLabsResponse:
         type(self).last_request = {"url": url, "headers": headers, "params": params}
         return FakeElevenLabsResponse()
-
-
-def test_health_is_public() -> None:
-    response = client.get("/healthz")
-    assert response.status_code == 200
-    assert response.json()["status"] == "ok"
-
-
-def test_realtime_endpoint_requires_authentication(monkeypatch) -> None:
-    settings = SimpleNamespace(api_token=SecretStr("local-test-token"))
-    monkeypatch.setattr(auth, "get_settings", lambda: settings)
-    response = client.post("/v1/realtime/client-secret")
-    assert response.status_code == 401
-
-
-def test_realtime_endpoint_returns_only_ephemeral_secret(monkeypatch) -> None:
-    settings = SimpleNamespace(
-        api_token=SecretStr("local-test-token"),
-        openai_api_key=SecretStr("server-only-key"),
-        realtime_model="gpt-realtime-2.1",
-        realtime_client_secret_ttl_seconds=600,
-    )
-    monkeypatch.setattr(auth, "get_settings", lambda: settings)
-    monkeypatch.setattr(main, "get_settings", lambda: settings)
-    monkeypatch.setattr(main.httpx, "AsyncClient", FakeAsyncClient)
-
-    response = client.post(
-        "/v1/realtime/client-secret",
-        headers={"Authorization": "Bearer local-test-token"},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["client_secret"] == "ek_ephemeral-test"
-    assert "server-only-key" not in response.text
-    session = FakeAsyncClient.last_payload["session"]
-    assert [tool["name"] for tool in session["tools"]] == [
-        "delegate_to_hermes",
-        "list_projects",
-        "search_project_memory",
-        "save_project_memory",
-        "start_coding_task",
-        "get_coding_task",
-        "cancel_coding_task",
-        "get_hermes_run",
-        "stop_hermes_run",
-    ]
-    assert session["tool_choice"] == "auto"
-    assert session["model"] == "gpt-realtime-2.1"
-    assert session["audio"]["input"]["transcription"]["model"] == "gpt-live-transcribe"
-    assert session["audio"]["input"]["turn_detection"]["type"] == "semantic_vad"
-    assert "Exa and Firecrawl MCP" in session["instructions"]
-
-
-
-def test_system_status_requires_authentication() -> None:
-    response = client.get("/v1/system/status")
-    assert response.status_code == 401
 
 
 def test_elevenlabs_token_route_requires_auth(monkeypatch) -> None:

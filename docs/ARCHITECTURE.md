@@ -6,7 +6,7 @@ M_P_A is a local-first personal AI agent and software factory. The browser talks
 
 | Component | Responsibility | Trust boundary |
 |---|---|---|
-| Web UI | Owner dashboard, task/event views, voice/realtime client | Browser; no permanent provider or service secrets |
+| Web UI | Owner dashboard, task/event views, native GPT-Live 1.2 WebRTC client | Browser; no permanent provider or service secrets |
 | Control Plane | Owner sessions, project/task APIs, event persistence, service orchestration | Authenticated API; internal network |
 | PostgreSQL application DB | Projects, tasks, task events, owner/session data | Persistent application data |
 | DBOS | Durable workflow execution, step recovery, retries, cancellation | Separate DBOS system schema in PostgreSQL |

@@ -59,7 +59,7 @@ Remote research MCPs are marked untrusted. The Hermes container sends outbound r
 
 ## Live voice and execution
 
-The HTML5 interface uses browser WebRTC and a short-lived Realtime client secret minted by the Control Plane. The permanent provider key stays server-side. Realtime function calls use authenticated application APIs to delegate research to Hermes, access project memory, and start/check/cancel durable coding tasks. Hermes run and DBOS task events stream into the interface. When a Hermes run finishes, its verified result is returned to the live conversation so the user can continue speaking about it.
+The Voice Mini App creates a native GPT-Live 1.2 WebRTC session through the authenticated Control Plane and uses the natural feminine Egyptian Arabic voice yomna. The browser streams media directly over WebRTC and receives live transcript deltas; the permanent OpenAI key remains server-side. A trusted sideband WebSocket attaches to the same Live session and handles client delegations. The Control Plane passes delegated work into the existing Hermes run path, preserving the selected M_P_A model role, project-scoped memory, enabled skills, MCP tools, and DBOS/OpenHands coding workflows. GPT-Live owns conversational turn-taking and interruption; Hermes owns backend research and execution. The frontend cannot call arbitrary backend tools or access service credentials.
 
 ## Resource limits
 

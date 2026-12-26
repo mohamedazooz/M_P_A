@@ -4,7 +4,7 @@ Updated: 2026-11-29
 
 ## Implemented
 
-- FastAPI Control Plane with owner authentication, CSRF protection, project registry, durable task APIs, task event streaming, and Realtime client-secret broker.
+- FastAPI Control Plane with owner authentication, CSRF protection, project registry, durable task APIs, task event streaming, and GPT-Live WebRTC session broker.
 - PostgreSQL project-scoped memory and task/event persistence.
 - Authenticated M_P_A MCP Bridge exposing seven project, memory, and coding-task tools.
 - Hermes Agent configured as the primary personal agent with the M_P_A bridge, Exa MCP, Firecrawl MCP, Playwright MCP, and optional Intiligence evidence service.
@@ -13,9 +13,10 @@ Updated: 2026-11-29
 - DBOS durable workflows and queues backed by the existing PostgreSQL database; OpenHands executes coding tasks in isolated worktrees with one active worker as the default small-host limit.
 - OpenRouter Particle-1 free for Hermes and OpenHands; data-collection-deny routing is configured and no alternate/paid fallback is enabled.
 - GitHub App PR broker with short-lived installation tokens, repository-scoped permissions, changed-file validation, branch creation, and PR creation; no merge.
-- WebRTC Realtime voice credential broker using ephemeral client secrets; permanent provider key remains server-side.
-- HTML5 web UI with text chat, Realtime voice, streamed task/run events, interactive SVG 2D architecture map, and authenticated 20-second service/model/GitHub readiness probes.
-- Hermes terminal run results are forwarded into the active Realtime conversation for spoken follow-up.
+- Native GPT-Live 1.2 full-duplex voice path using the yomna feminine Egyptian Arabic voice, WebRTC media, transcript deltas, and live interruption. A trusted sideband connection delegates backend work to Hermes; the permanent OpenAI key never reaches the browser.
+- The primary voice path uses the native GPT-Live session API; no separate STT/TTS service is required. The ElevenLabs token route remains a separate optional integration and is not used by the default Voice Mini App.
+- HTML5 web UI with text chat, GPT-Live voice, streamed task/run events, interactive SVG 2D architecture map, and authenticated 20-second service/model/GitHub readiness probes.
+- Voice transcripts use the same Hermes runtime and active M_P_A model role as text chat.
 - Research, crawling, coding, and test/release Hermes skills plus operating and research runbooks.
 
 ## Local verification — 2026-11-29
@@ -41,7 +42,7 @@ Updated: 2026-11-29
 
 - A cold start of every service from an empty Docker state and Hermes runtime rediscovery of all remote MCP tools.
 - Owner login, project selection, memory isolation, and session restoration against a running stack.
-- Live full-duplex Realtime call, audio interruption, tool handoff, and spoken Hermes completion.
+- Live GPT-Live call with an owner OpenAI key, Yomna audio, transcript deltas, Hermes delegation, and barge-in still needs an owner-credential provider smoke test.
 - Actual Hermes LLM inference with the user's provider credentials.
 - DBOS runtime and PostgreSQL schema are live and healthy; a full real OpenHands coding task, artifact, cancellation, and restart-recovery test remains pending.
 - Telegram identity and allowlist with a real bot token.

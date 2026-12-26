@@ -33,8 +33,8 @@ class Settings(BaseSettings):
     langsmith_project: str = Field(default="mpa", validation_alias="LANGSMITH_PROJECT")
     tracing_enabled: bool = Field(default=False, validation_alias="MPA_TRACING_ENABLED")
     tracing_sample_rate: float = Field(default=0.05, ge=0.0, le=1.0, validation_alias="MPA_TRACING_SAMPLE_RATE")
-    realtime_model: str = Field(default="gemini-2.0-flash-exp", validation_alias="GEMINI_REALTIME_MODEL")
-    realtime_client_secret_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    live_model: str = Field(default="gpt-live-1.2", validation_alias="OPENAI_LIVE_MODEL")
+    live_voice: str = Field(default="yomna", validation_alias="OPENAI_LIVE_VOICE")
     hermes_api_server_url: str = Field(default="http://127.0.0.1:8642", validation_alias="HERMES_API_SERVER_URL")
     hermes_api_server_key: SecretStr = Field(default=SecretStr(""), validation_alias="HERMES_API_SERVER_KEY")
     session_secret: SecretStr = SecretStr("")
@@ -47,7 +47,6 @@ class Settings(BaseSettings):
     database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
     task_dispatcher_url: str = "http://127.0.0.1:8091"
     mcp_bridge_url: str = Field(default="http://mcp-bridge:8092", validation_alias="MPA_MCP_BRIDGE_URL")
-    voice_service_url: str = Field(default="http://voice:8093", validation_alias="MPA_VOICE_SERVICE_URL")
     openhands_agent_server_url: str = Field(default="http://openhands:8000", validation_alias="OPENHANDS_AGENT_SERVER_URL")
     artifacts_root: Path = Path("/workspace/artifacts")
     env_file: Path = Field(default=Path("/workspace/.env"), validation_alias="MPA_ENV_FILE")

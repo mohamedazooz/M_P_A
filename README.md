@@ -5,7 +5,7 @@ Hermes is the primary conversational runtime. M_P_A is the control plane and pol
 ## Integrated services
 
 - **Hermes Agent** — chat, Telegram gateway, memory, skills, and agent runtime.
-- **M_P_A Control Plane** — owner session, CSRF protection, project registry, Realtime credential broker, task APIs.
+- **M_P_A Control Plane** — owner session, CSRF protection, project registry, GPT-Live WebRTC session broker, trusted sideband delegation, and task APIs.
 - **M_P_A Hermes MCP Bridge** — narrow authenticated tools for project lookup, project memory, and durable coding tasks.
 - **Exa MCP** — semantic web/code search and page fetch, connected directly to Hermes over Streamable HTTP.
 - **Firecrawl MCP** — web search, public-page scraping, and document parsing; keyless hosted tools are enabled by default.
@@ -16,7 +16,7 @@ Hermes is the primary conversational runtime. M_P_A is the control plane and pol
 - **OpenHands Agent Server** - isolated Docker coding conversations and Git worktrees, using OpenRouter Particle-1 free.
 - **GitHub App PR broker** - short-lived repository-scoped tokens, secret/path checks, branch and pull-request creation; no merge.
 - **PostgreSQL + pgvector image** — project/task/event persistence and future retrieval foundation.
-- **Web UI** — authenticated chat, full-duplex WebRTC voice, live task/run events, and task cancellation.
+- **Web UI** — authenticated Hermes chat, native GPT-Live 1.2 full-duplex voice (Yomna Egyptian feminine voice), live task/run events, and task cancellation.
 
 ## Local layout
 
@@ -46,7 +46,7 @@ Do not add upstream clones as nested Git repositories or submodules. Do not copy
 4. Generate the owner password hash:
    `python scripts/generate_owner_password_hash.py`
    Copy the printed Argon2 hash into `MPA_OWNER_PASSWORD_HASH`.
-5. Set OPENROUTER_API_KEY for free-only Hermes and OpenHands inference. Particle-1 free is selected for planning and coding; no alternate-model or paid fallback is configured. Realtime voice is separate and requires a direct Realtime-capable provider key.
+5. Set OPENAI_API_KEY on the server for native GPT-Live voice. The default model is gpt-live-1.2 and the default voice is yomna (natural feminine Egyptian Arabic); override them with OPENAI_LIVE_MODEL and OPENAI_LIVE_VOICE. Configure OPENROUTER_API_KEY or another supported provider separately for Hermes reasoning and coding. No Hakim or separate STT/TTS key is needed.
 6. Configure a GitHub App installation on only the allowed repositories, with Metadata read, Contents read/write, and Pull requests read/write; set its App ID, installation ID, and private key in the local .env to enable automatic PR creation.
 7. Set `TELEGRAM_BOT_TOKEN` and a comma-separated `TELEGRAM_ALLOWED_USERS` list if Telegram is enabled. Keep `GATEWAY_ALLOW_ALL_USERS=false`.
 8. Ensure `MPA_PROJECTS_ROOT` and `MPA_ARTIFACTS_ROOT` point to writable workspace directories as seen from WSL2/Docker, with matching host bind-mount roots.
@@ -58,7 +58,7 @@ Do not add upstream clones as nested Git repositories or submodules. Do not copy
 
    On a development machine, also pass `-f infra/compose.local.yaml`. The production Telegram bot allows only one inbound poller; the override leaves the token unset locally so the VPS Hermes gateway is the sole `getUpdates` consumer. Without it, both gateways fight over the session and Telegram replies stop.
 
-10. Open `http://localhost:8081`. The HTML5 UI includes an interactive SVG 2D system map, text chat, live WebRTC voice, streaming task/run events, and an authenticated 20-second system-health strip. The API is bound to loopback on `http://localhost:8080`.
+10. Open `http://localhost:8081`. The HTML5 UI includes an interactive SVG 2D system map, text chat, native GPT-Live full-duplex WebRTC voice, live captions, interruption, Hermes delegation, streaming task/run events, and an authenticated 20-second system-health strip. The API is bound to loopback on `http://localhost:8080`.
 
 ## Research and crawling
 
@@ -97,7 +97,7 @@ The worker persists the coding artifact and, when a GitHub App is configured, cr
 
 ## Live voice
 
-The browser asks the Control Plane for a short-lived Realtime client secret. The permanent provider key never reaches the browser. The browser then establishes a WebRTC session directly with Realtime. Tool calls are executed through authenticated M_P_A endpoints and/or delegated to Hermes.
+The Voice Mini App creates a native GPT-Live 1.2 WebRTC session through the authenticated Control Plane. The browser receives only the SDP answer; the permanent OpenAI key stays server-side. GPT-Live uses the natural feminine Egyptian Arabic voice yomna, supports full-duplex audio and interruption, and streams captions to the UI. A trusted sideband WebSocket handles client delegations and sends research, project-memory, MCP, and coding work to the existing Hermes runtime. Hermes keeps the selected M_P_A model role, skills, project scope, DBOS/OpenHands workflows, and GitHub policy. No Hakim speech service is part of this path.
 
 ## Memory and context isolation
 
@@ -105,7 +105,7 @@ Hermes keeps personal memory and conversation history. M_P_A adds durable projec
 
 Run a provider smoke test with `python scripts/smoke_research_mcp.py "your research query"` from the Hermes MCP Bridge virtual environment. This verifies Exa and Firecrawl tool discovery, search, and a Firecrawl scrape.
 
-See [voice and observability integrations](docs/VOICE_AND_OBSERVABILITY.md) for LangSmith/ElevenLabs for the optional ElevenLabs provider, private token exchange, LangSmith OTLP tracing, and coding-task test gate.
+See [voice and observability integrations](docs/VOICE_AND_OBSERVABILITY.md) for GPT-Live setup, the trusted Hermes sideband, LangSmith OTLP tracing, and the coding-task test gate.
 
 See [OpenRouter and factory setup](docs/OPENROUTER_AND_FACTORY.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/AGENT_OPERATING_MODEL.md](docs/AGENT_OPERATING_MODEL.md), and [docs/RESEARCH_AND_AGENT_RUNBOOK.md](docs/RESEARCH_AND_AGENT_RUNBOOK.md) for trust boundaries, memory policy, research workflow, and execution decisions.
 

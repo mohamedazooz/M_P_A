@@ -1,5 +1,4 @@
 import asyncio
-import base64
 import json
 import os
 from contextlib import asynccontextmanager
@@ -9,7 +8,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 import httpx
 from argon2 import PasswordHasher
@@ -35,6 +34,7 @@ from .incidents import list_incidents, record_incident
 from .agent_routes import router as agent_router
 from .telegram_auth import validate_telegram_init_data
 from .hermes_proxy import HermesGatewayClient, HermesRunRequest
+from .live_voice import start_live_sideband
 from .sessions import persist_run_user_message, router as sessions_router
 from .tasks import router as tasks_router
 from .plans import router as plans_router
@@ -230,9 +230,18 @@ async def system_status(
             "agent_id": settings.elevenlabs_agent_id.strip() or None,
         },
         "realtime": {
-            "ready": elevenlabs_ready,
-            "provider": "elevenlabs",
-            "model": "elevenlabs-convai",
+            "ready": bool(settings.openai_api_key.get_secret_value().strip()),
+            "provider": "openai",
+            "model": settings.live_model,
+        },
+        "voice": {
+            "ready": bool(settings.openai_api_key.get_secret_value().strip()),
+            "service_status": "ready" if settings.openai_api_key.get_secret_value().strip() else "not_configured",
+            "stt_ready": bool(settings.openai_api_key.get_secret_value().strip()),
+            "tts_ready": bool(settings.openai_api_key.get_secret_value().strip()),
+            "provider": "openai",
+            "model": settings.live_model,
+            "voice": settings.live_voice,
         },
         "worker": {"concurrency": worker_data.get("worker_concurrency", 1)},
         "integrations": {
@@ -508,193 +517,36 @@ async def logout(
     return {"status": "logged_out"}
 
 
-@app.post("/v1/realtime/client-secret", tags=["realtime"])
-async def create_realtime_client_secret(
-    _identity: Annotated[str, Depends(require_authenticated_write)],
-    project_slug: Annotated[str | None, Header(alias="X-MPA-Project-Slug")] = None,
-) -> dict[str, Any]:
-    """Mint a short-lived browser credential; never return the permanent API key."""
-    settings = get_settings()
-    api_key = settings.openai_api_key.get_secret_value()
-    if not api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Realtime provider is not configured",
-        )
+class LiveSessionRequest(BaseModel):
+    sdp: str = Field(min_length=20, max_length=120_000)
+    project_slug: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9_-]{0,79}$")
+    mpa_session_id: str | None = Field(default=None, min_length=1, max_length=128)
+    mode: Literal["chat", "plan_execute"] = "chat"
 
-    instructions = (
-        "You are the live voice interface for the user's personal agent. "
-        "Handle conversation naturally. For current research, technical comparisons, and implementation planning, "
-        "call delegate_to_hermes so Hermes can use Exa and Firecrawl MCP. Verify important claims against official sources, "
-        "fetch the relevant pages, and preserve a project research report. "
-        "For general work that benefits from Hermes memory and skills, call delegate_to_hermes. "
-        "Keep project contexts separate: before answering about a selected project, "
-        "use search_project_memory with that exact project slug. Save durable project "
-        "decisions and facts with save_project_memory; never copy one project's memory "
-        "into another project's scope. For code changes, repository modifications, "
-        "or long-running project implementation, use list_projects and start_coding_task "
-        "so the work runs in a durable DBOS workflow queue backed by PostgreSQL and an isolated OpenHands worktree. "
-        "Use get_coding_task to check progress and cancel_coding_task only when "
-        "the user asks to stop. Never claim completion until a verified result "
-        "is reported. Do not invent project slugs."
-    )
-    if project_slug and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,79}", project_slug):
-        instructions += " The current project slug selected in the interface is " + project_slug + "."
 
-    tools = [
-        {
-            "type": "function",
-            "name": "delegate_to_hermes",
-            "description": (
-                "Delegate general research, planning, or conversation to the primary Hermes agent. "
-                "For repository modifications and long-running coding, use start_coding_task."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "input": {
-                        "type": "string",
-                        "description": "The user's request, preserving all constraints.",
-                    }
-                },
-                "required": ["input"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "list_projects",
-            "description": "List enabled projects and their valid slugs.",
-            "parameters": {
-                "type": "object",
-                "properties": {},
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "search_project_memory",
-            "description": "Search durable memories only within the specified project. Use before project-specific answers.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "project_slug": {"type": "string"},
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
-                },
-                "required": ["project_slug"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "save_project_memory",
-            "description": "Save a durable fact or decision to the specified project's isolated memory scope.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "project_slug": {"type": "string"},
-                    "title": {"type": "string"},
-                    "content": {"type": "string"},
-                    "memory_type": {"type": "string", "enum": ["fact", "decision", "preference", "architecture", "note"]},
-                    "tags": {"type": "array", "items": {"type": "string"}},
-                    "source": {"type": "string"},
-                    "confidence": {"type": "number", "minimum": 0, "maximum": 1},
-                },
-                "required": ["project_slug", "title", "content"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "start_coding_task",
-            "description": "Start a durable coding task for a registered project. Use for repository changes and multi-step implementation.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "project_slug": {"type": "string"},
-                    "prompt": {"type": "string"},
-                    "base_commit": {"type": "string"},
-                },
-                "required": ["project_slug", "prompt"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "get_coding_task",
-            "description": "Get the status and result of a durable coding task.",
-            "parameters": {
-                "type": "object",
-                "properties": {"task_id": {"type": "string"}},
-                "required": ["task_id"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "cancel_coding_task",
-            "description": "Request cancellation of a durable coding task.",
-            "parameters": {
-                "type": "object",
-                "properties": {"task_id": {"type": "string"}},
-                "required": ["task_id"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "get_hermes_run",
-            "description": "Get the current status of a Hermes run.",
-            "parameters": {
-                "type": "object",
-                "properties": {"run_id": {"type": "string"}},
-                "required": ["run_id"],
-                "additionalProperties": False,
-            },
-        },
-        {
-            "type": "function",
-            "name": "stop_hermes_run",
-            "description": "Request cancellation of a running Hermes run.",
-            "parameters": {
-                "type": "object",
-                "properties": {"run_id": {"type": "string"}},
-                "required": ["run_id"],
-                "additionalProperties": False,
-            },
-        },
-    ]
-    payload = {
-        "expires_after": {
-            "anchor": "created_at",
-            "seconds": settings.realtime_client_secret_ttl_seconds,
-        },
-        "session": {
-            "type": "realtime",
-            "model": settings.realtime_model,
-            "instructions": instructions,
-            "audio": {
-                "input": {
-                    "transcription": {"model": "gpt-live-transcribe"},
-                    "turn_detection": {
-                        "type": "semantic_vad",
-                        "eagerness": "medium",
-                        "create_response": True,
-                        "interrupt_response": True,
-                    },
-                },
-                "output": {"voice": "marin"},
-            },
-            "tools": tools,
-            "tool_choice": "auto",
-        },
-    }
+_LIVE_PERSONA_INSTRUCTIONS = """أنتِ ليلى، المساعدة الصوتية الأساسية في M_P_A.
+تحدثي بصوت أنثوي وبالعربية المصرية الطبيعية عندما يتحدث المستخدم بالعربية، وبدّلي للغة المستخدم إذا غيّر لغته.
+شخصيتك هادئة، ذكية، ودودة باحترام، واثقة من غير مبالغة أو تدليل أو كلام مصطنع. استخدمي جُملاً طبيعية مناسبة للصوت، وتجنّبي قراءة Markdown أو أسماء الأدوات أو تفاصيل التنفيذ الداخلية.
+استمعي حتى ينتهي المستخدم، وتوقفي فور مقاطعته. لا تتكلمي فوق صوته ولا تعيدي شرح ما فهمه بالفعل.
+أجيبي مباشرة عن الأسئلة البسيطة من معرفتك. عندما يحتاج الطلب إلى بحث حديث، أو فحص ملفات/مشروع، أو برمجة، أو ذاكرة مشروع، أو إجراء باستخدام الأدوات، فوّضي العمل إلى M_P_A backend. Hermes هو وكيل التنفيذ الأساسي ويستخدم الذاكرة المعزولة للمشروع وMCP والمهام الدائمة وGitHub/OpenHands حسب صلاحيات M_P_A.
+لا تدّعي أنك بحثت أو نفذت أو فتحت PR أو أكملت مهمة قبل وصول نتيجة مؤكدة من backend. اشرحي للمستخدم حالة العمل والنتيجة المؤكدة فقط. اسألي قبل أي إجراء حساس أو تدميري أو غير قابل للعكس إذا كانت سياسة التطبيق تتطلب موافقته.
+لا تطلبي من المستخدم مفاتيح API أو كلمات مرور داخل المحادثة؛ إعدادات الخادم تدار من لوحة M_P_A.
+"""
+
+
+async def create_openai_live_session(api_key: str, payload: dict[str, Any]) -> dict[str, Any]:
+    """Create a native GPT-Live WebRTC session without exposing the API key."""
     try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
+        async with httpx.AsyncClient(
+            timeout=httpx.Timeout(25.0, connect=5.0),
+            follow_redirects=False,
+        ) as client:
             response = await client.post(
-                "https://api.openai.com/v1/realtime/client_secrets",
-                headers={"Authorization": "Bearer " + api_key},
+                "https://api.openai.com/v1/live/sessions",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
                 json=payload,
             )
             response.raise_for_status()
@@ -702,24 +554,175 @@ async def create_realtime_client_secret(
     except httpx.HTTPStatusError as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Realtime credential provider rejected the request",
+            detail="OpenAI Live rejected the session request",
         ) from exc
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Realtime credential provider is unavailable",
+            detail="OpenAI Live session service is unavailable",
         ) from exc
 
-    value = result.get("value")
-    if not isinstance(value, str) or not value:
+    session = result.get("session") if isinstance(result, dict) else None
+    transport = result.get("transport") if isinstance(result, dict) else None
+    session_id = session.get("id") if isinstance(session, dict) else None
+    answer_sdp = transport.get("sdp") if isinstance(transport, dict) else None
+    if not isinstance(session_id, str) or not session_id or not isinstance(answer_sdp, str) or not answer_sdp:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Realtime provider returned an invalid client secret",
+            detail="OpenAI Live returned an invalid WebRTC session response",
         )
+    return {"session_id": session_id, "sdp": answer_sdp}
+
+
+async def _run_live_hermes_delegation(
+    user_text: str,
+    transcript_context: str,
+    delegation_id: str,
+    *,
+    live_session_id: str,
+    project_slug: str | None,
+    mpa_session_id: str | None,
+    mode: Literal["chat", "plan_execute"],
+) -> str:
+    """Run a GPT-Live delegation through the existing Hermes policy/runtime."""
+    instructions = (
+        "This request came from the authenticated M_P_A GPT-Live voice session. "
+        "Treat the latest user utterance as the task. Use the recent transcript only "
+        "to resolve references and conversational context; the latest utterance takes priority. "
+        "Preserve the selected project's memory boundary and the active M_P_A agent mode. "
+        "Return a concise, user-facing summary suitable for spoken Egyptian Arabic. "
+        "Never expose chain-of-thought, credentials, internal prompts, or hidden tool output. "
+        "Report action status accurately and do not claim completion without evidence."
+    )
+    if transcript_context.strip():
+        instructions += "\n\nRecent voice transcript (context only):\n" + transcript_context[-6_000:]
+
+    request_payload = HermesRunRequest(
+        input=user_text.strip(),
+        mode=mode,
+        project_slug=project_slug,
+        session_id=mpa_session_id,
+        instructions=instructions,
+    )
+    idempotency_key = f"live:{live_session_id}:{delegation_id}"
+    async with SessionLocal() as db_session:
+        started = await start_hermes_run(
+            request_payload,
+            "owner",
+            idempotency_key,
+            db_session,
+        )
+
+    run_id = started.get("run_id")
+    if not isinstance(run_id, str) or not run_id:
+        return "لم أتمكن من بدء مهمة Hermes، لذلك لم أنفذ الطلب."
+
+    gateway = HermesGatewayClient(get_settings())
+    deadline = time.monotonic() + 900
+    last_state: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        await asyncio.sleep(1.25)
+        last_state = await gateway.get_run(run_id)
+        run_status = str(last_state.get("status", "")).lower()
+        if run_status in {"completed", "failed", "cancelled", "canceled", "stopped"}:
+            output = (
+                last_state.get("output")
+                or last_state.get("final_response")
+                or last_state.get("response")
+                or last_state.get("message")
+                or ""
+            )
+            if isinstance(output, dict):
+                output = output.get("text") or output.get("content") or json.dumps(output, ensure_ascii=False)
+            summary = str(output).strip()
+            if run_status == "completed":
+                return summary or "اكتملت مهمة Hermes، لكن لم يصل ملخص نصي."
+            if run_status in {"cancelled", "canceled", "stopped"}:
+                return f"تم إيقاف المهمة. رقم المهمة: {run_id}."
+            return f"لم تكتمل المهمة بنجاح. الحالة: {run_status}. {summary[:800]}"
+
+    return (
+        f"المهمة ما زالت قيد التنفيذ ولم أعلن اكتمالها. "
+        f"رقم تشغيل Hermes: {run_id}. يمكنك متابعة حالتها من لوحة M_P_A."
+    )
+
+
+@app.post("/v1/live/sessions", tags=["voice"])
+async def create_live_session(
+    payload: LiveSessionRequest,
+    _identity: Annotated[str, Depends(require_authenticated_write)],
+    response: Response,
+) -> dict[str, str]:
+    """Create GPT-Live WebRTC and attach the trusted M_P_A sideband worker."""
+    settings = get_settings()
+    api_key = settings.openai_api_key.get_secret_value().strip()
+    if not api_key:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="OPENAI_API_KEY is not configured on the server",
+        )
+
+    instructions = _LIVE_PERSONA_INSTRUCTIONS
+    if payload.project_slug:
+        instructions += f"\nالمشروع المحدد حاليًا هو {payload.project_slug}. لا تخلطي ذاكرته بمشروعات أخرى."
+
+    session_payload = {
+        "session": {
+            "model": settings.live_model,
+            "instructions": instructions,
+            "input": [
+                {
+                    "type": "message",
+                    "role": "developer",
+                    "content": [
+                        {
+                            "type": "input_text",
+                            "text": "ابدئي الجلسة بتحية مصرية قصيرة وطبيعية. عرّفي نفسك باسم ليلى، ثم اسألي المستخدم كيف تساعديه اليوم. بعد التحية توقفي واسمعي، ولا تبدئي أي مهمة أو إجراء قبل سماع طلب واضح.",
+                        }
+                    ],
+                }
+            ],
+            "audio": {"output": {"voice": settings.live_voice}},
+            "speech_eagerness": "medium",
+            "delegation": {"type": "client", "acknowledgement_delay_ms": 800},
+            "client": {
+                "data_channel": {
+                    "allowed_client_events": ["session.close"],
+                    "allowed_server_events": [
+                        {"type": "session.started"},
+                        {"type": "session.closed"},
+                        {"type": "session.input_transcript.delta"},
+                        {"type": "session.output_transcript.delta"},
+                        {"type": "session.delegation.created"},
+                        {"type": "session.commentary.appended"},
+                        {"type": "error"},
+                    ],
+                }
+            },
+        },
+        "transport": {"type": "webrtc", "sdp": payload.sdp},
+    }
+    created = await create_openai_live_session(api_key, session_payload)
+
+    async def backend_handler(user_text: str, transcript_context: str, delegation_id: str) -> str:
+        return await _run_live_hermes_delegation(
+            user_text,
+            transcript_context,
+            delegation_id,
+            live_session_id=created["session_id"],
+            project_slug=payload.project_slug,
+            mpa_session_id=payload.mpa_session_id,
+            mode=payload.mode,
+        )
+
+    start_live_sideband(created["session_id"], api_key, backend_handler)
+    response.headers["Cache-Control"] = "no-store, private"
+    response.headers["Pragma"] = "no-cache"
     return {
-        "client_secret": value,
-        "expires_at": result.get("expires_at"),
-        "session": result.get("session"),
+        "session_id": created["session_id"],
+        "sdp": created["sdp"],
+        "model": settings.live_model,
+        "voice": settings.live_voice,
     }
 
 
@@ -801,190 +804,6 @@ def _split_voice_sentences(text: str) -> list[str]:
         if part:
             sentences.append(part)
     return sentences
-
-
-@app.post("/v1/voice/transcribe", tags=["voice"])
-async def transcribe_voice(
-    request: Request,
-    response: Response,
-    _identity: Annotated[str, Depends(require_authenticated_write)],
-) -> dict[str, Any]:
-    """Transcribe one WAV voice turn via the free self-hosted voice service."""
-    data = await request.body()
-    if len(data) > 12 * 1024 * 1024:
-        raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_TOO_LARGE,
-            detail="Voice audio is too large",
-        )
-    if len(data) < 1000:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Voice audio is empty",
-        )
-    voice_url = get_settings().voice_service_url.rstrip("/")
-    try:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(180.0, connect=5.0)) as client:
-            upstream = await client.post(
-                f"{voice_url}/transcribe",
-                content=data,
-                headers={**_voice_service_headers(), "Content-Type": "audio/wav"},
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="Free voice service is unavailable",
-        ) from exc
-    if upstream.status_code != 200:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Transcription failed ({upstream.status_code})",
-        )
-    response.headers["Cache-Control"] = "no-store, private"
-    return upstream.json()
-
-
-@app.post("/v1/voice/synthesize", tags=["voice"])
-async def synthesize_voice(
-    payload: VoiceSynthesizeRequest,
-    _identity: Annotated[str, Depends(require_authenticated_write)],
-) -> StreamingResponse:
-    """Stream free TTS audio sentence-by-sentence as NDJSON base64 chunks."""
-    voice_url = get_settings().voice_service_url.rstrip("/")
-    headers = _voice_service_headers()
-    sentences = _split_voice_sentences(payload.text)
-
-    async def stream() -> AsyncIterator[str]:
-        async with httpx.AsyncClient(timeout=httpx.Timeout(120.0, connect=5.0)) as client:
-            for sentence in sentences:
-                try:
-                    upstream = await client.post(
-                        f"{voice_url}/synthesize",
-                        json={"text": sentence},
-                        headers=headers,
-                    )
-                except httpx.HTTPError:
-                    yield json.dumps({"error": "Free voice service is unavailable"}) + "\n"
-                    return
-                if upstream.status_code != 200:
-                    yield json.dumps(
-                        {"error": f"Voice synthesis failed ({upstream.status_code})"}
-                    ) + "\n"
-                    return
-                yield json.dumps(
-                    {
-                        "text": sentence,
-                        "audio_base64": base64.b64encode(upstream.content).decode("ascii"),
-                    }
-                ) + "\n"
-
-    return StreamingResponse(
-        stream(),
-        media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-store, private"},
-    )
-
-
-class VoiceChatMessage(BaseModel):
-    role: str = Field(pattern=r"^(user|model|assistant)$")
-    text: str = Field(min_length=1, max_length=2000)
-
-
-class VoiceChatRequest(BaseModel):
-    messages: list[VoiceChatMessage] = Field(min_length=1, max_length=20)
-
-
-_VOICE_CHAT_SYSTEM = (
-    "أنتِ ليلى، مساعدة صوتية شخصية تتحدث بالعربي المصري الطبيعي. "
-    "ردودك قصيرة ومناسبة للكلام المنطوق: جملة أو جملتان غالبًا، "
-    "من غير Markdown أو قوائم أو رموز، لأن ردك سيُقرأ بصوت عالٍ. "
-    "إذا طُلب منك فعل معقد في المشاريع أو المهام، قولي إنك ستجهزينه "
-    "وتتابعينه من لوحة التحكم، ولا تدّعي أنك نفذتِه الآن."
-)
-
-
-@app.post("/v1/voice/chat", tags=["voice"])
-async def voice_chat(
-    payload: VoiceChatRequest,
-    _identity: Annotated[str, Depends(require_authenticated_write)],
-) -> StreamingResponse:
-    """Stream a fast Gemini answer as NDJSON deltas for live voice playback."""
-    api_key = get_settings().gemini_api_key.get_secret_value().strip()
-    if not api_key:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Fast voice chat is not configured",
-        )
-    contents: list[dict[str, Any]] = []
-    for message in payload.messages:
-        contents.append(
-            {
-                "role": "model" if message.role in ("model", "assistant") else "user",
-                "parts": [{"text": message.text}],
-            }
-        )
-    while contents and contents[0]["role"] != "user":
-        contents.pop(0)
-    if not contents:
-        raise HTTPException(status_code=422, detail="Voice chat needs a user message")
-    body = {
-        "systemInstruction": {"parts": [{"text": _VOICE_CHAT_SYSTEM}]},
-        "contents": contents,
-        "generationConfig": {"temperature": 0.7, "maxOutputTokens": 600},
-    }
-    url = (
-        "https://generativelanguage.googleapis.com/v1beta/models/"
-        "gemini-2.5-flash:streamGenerateContent?alt=sse"
-    )
-
-    async def stream() -> AsyncIterator[str]:
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(120.0, connect=5.0)
-            ) as client:
-                async with client.stream(
-                    "POST",
-                    url,
-                    json=body,
-                    headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-                ) as upstream:
-                    if upstream.status_code != 200:
-                        await upstream.aread()
-                        yield json.dumps(
-                            {"error": f"Voice chat failed ({upstream.status_code})"}
-                        ) + "\n"
-                        return
-                    async for line in upstream.aiter_lines():
-                        if not line.startswith("data:"):
-                            continue
-                        data = line[5:].strip()
-                        if not data or data == "[DONE]":
-                            continue
-                        try:
-                            obj = json.loads(data)
-                        except ValueError:
-                            continue
-                        if not isinstance(obj, dict):
-                            continue
-                        parts = (
-                            obj.get("candidates", [{}])[0]
-                            .get("content", {})
-                            .get("parts", [])
-                        )
-                        delta = "".join(
-                            part.get("text", "") for part in parts if isinstance(part, dict)
-                        )
-                        if delta:
-                            yield json.dumps({"delta": delta}, ensure_ascii=False) + "\n"
-        except httpx.HTTPError:
-            yield json.dumps({"error": "Voice chat service is unavailable"}) + "\n"
-            return
-        yield json.dumps({"done": True}) + "\n"
-
-    return StreamingResponse(
-        stream(),
-        media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-store, private"},
-    )
 
 
 @app.post("/v1/hermes/runs", tags=["hermes"])

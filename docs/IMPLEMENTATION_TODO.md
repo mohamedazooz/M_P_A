@@ -4,7 +4,7 @@ Updated: 2026-11-29
 
 ## Completed and verified
 
-- [x] Review current Exa, Firecrawl, Hermes MCP, and OpenAI Realtime documentation.
+- [x] Review current Exa, Firecrawl, Hermes MCP, and GPT-Live session/delegation documentation.
 - [x] Connect Exa MCP directly to Hermes using the hosted Streamable HTTP endpoint.
 - [x] Connect Firecrawl MCP directly to Hermes using the keyless hosted endpoint.
 - [x] Limit the default Firecrawl tool surface to search, scrape, and parse; document that full recursive crawl/map requires credentials.
@@ -17,10 +17,10 @@ Updated: 2026-11-29
 - [x] Update research, crawling, coding, and test-release Hermes skills with source verification, memory isolation, and safe execution rules.
 - [x] Update the operating model, research runbook, and README.
 - [x] Build the interactive HTML5/SVG 2D topology with selectable component details.
-- [x] Connect Hermes terminal run events back into the active Realtime conversation so completed research/work can be discussed live.
-- [x] Keep Realtime on the current GA WebRTC flow with ephemeral client secrets; verify gpt-realtime-2.1 and gpt-live-transcribe against current API docs.
+- [x] Connect the GPT-Live sideband to the existing Hermes run gateway so delegated research and implementation results return to the live voice conversation.
+- [x] Use the native GPT-Live 1.2 WebRTC session endpoint, Yomna Egyptian feminine voice, client delegation, and a server-side sideband connection.
 - [x] Upgrade React to 19.3.1, Vite to 8.4.0, @vitejs/plugin-react to 6.3.0, and React type packages to current versions. TypeScript 6.3.0 was advertised by registry metadata but could not be installed (ETARGET), so keep the last installable TypeScript 5.9.3.
-- [x] Pass OPENAI_API_KEY into Hermes as well as the Control Plane so the same configured provider can power Hermes reasoning and Realtime voice.
+- [x] Keep OPENAI_API_KEY server-side for GPT-Live session creation and use the selected Hermes model role for backend reasoning; never send the permanent key to the browser.
 - [x] Validate Hermes MCP YAML and the exact seven tools exposed by the M_P_A MCP Bridge.
 - [x] Validate Compose configuration using .env.example (without starting services or reading local secrets).
 - [x] Build the task-worker, final M_P_A MCP Bridge, Control Plane, web UI, research egress proxy, and optional Intiligence images successfully.
@@ -61,7 +61,7 @@ Updated: 2026-11-29
 
 - [ ] Start the assistant stack and verify Hermes itself discovers Exa, Firecrawl, Playwright, and M_P_A Bridge tools at runtime.
 - [ ] Verify owner login, project selection, project-memory isolation, and browser session restoration.
-- [ ] Verify full-duplex Realtime voice with a real OpenAI key, including tool handoff, interruption, Hermes completion return, and spoken summary.
+- [ ] Verify GPT-Live 1.2 end-to-end with an owner OpenAI key: Yomna audio, transcript deltas, interruption, sideband delegation, Hermes tool handoff, and session teardown.
 - [ ] Verify Hermes LLM inference using the configured provider key.
 - [ ] Verify one real DBOS/PostgreSQL/OpenHands coding task, isolated worktree creation, test execution, artifacts, cancellation, and restart recovery.
 - [ ] Verify Telegram gateway with an actual bot token and an explicit allowlist.
@@ -79,7 +79,7 @@ Updated: 2026-11-29
 - [ ] The local .env file is absent. Full-stack startup is intentionally blocked until the owner creates it from .env.example and sets distinct service secrets.
 - [ ] Telegram identity-to-owner linking is not implemented; the allowlist is a channel gate only, so keep TELEGRAM_ALLOWED_USERS limited to trusted user IDs. TELEGRAM_HOME_CHANNEL selects where outbound notifier messages are delivered.
 - [ ] Langfuse plugin installation inside the Hermes container requires the observability profile and project keys in the UI.
-- [ ] OPENAI_API_KEY is required for live Realtime voice and, when using OpenAI as the main model provider, Hermes reasoning.
+- [ ] OPENAI_API_KEY is required on the server for native GPT-Live voice. OPENAI_LIVE_MODEL defaults to gpt-live-1.2 and OPENAI_LIVE_VOICE defaults to yomna; no separate speech-provider key is needed.
 - [ ] OPENHANDS_LLM_API_KEY (or a separately configured supported provider) is required for actual OpenHands coding execution.
 - [ ] Telegram is optional; it requires TELEGRAM_BOT_TOKEN and TELEGRAM_ALLOWED_USERS. Set TELEGRAM_HOME_CHANNEL for a group or non-DM destination; a single allowed user ID can be used as the private-chat fallback.
 - [ ] The OpenHands confirmation approval/resume UI remains a known limitation; the worker fails closed rather than approving automatically.

@@ -5,7 +5,7 @@
 - **Hermes is the primary Personal Agent runtime.** It owns the everyday conversation, messaging channels, skills, and its native persistent memory.
 - **DBOS owns durable task execution.** Long-running coding jobs are not represented as a fragile in-memory chat loop.
 - **OpenHands is the coding execution engine.** Each task runs in its own Docker conversation and Git worktree.
-- **The M_P_A Control Plane is the policy and state boundary.** It owns project registration, task lifecycle, live-session credential minting, and the task event log.
+- **The M_P_A Control Plane is the policy and state boundary.** It owns project registration, task lifecycle, GPT-Live WebRTC session creation, server-side sideband delegation, and the task event log.
 - **MCP is the integration contract.** Hermes receives a narrow bridge to M_P_A operations; research and browser tools will be attached through separate governed adapters.
 - **The 2 vCPU / 4 GB server is a control plane, not a local-model host.** Use hosted model APIs and one concurrent coding task. Use an external DBOS endpoint for production.
 - **No automatic GitHub push or merge.** The intended path is task → isolated worktree → tests → artifact → review → separately approved PR.
@@ -24,8 +24,10 @@ Telegram / Discord / Slack ────────────────┤
                                    M_P_A Control Plane
                                    /       |        \
                                   /        |         \
-                           PostgreSQL   Realtime   Task API
-                                          Broker      |
+                           PostgreSQL  GPT-Live   Task API
+                                      Session Broker   |
+                                          |            |
+                                   Hermes Sideband    |
                                                      v
                                               Task Dispatcher
                                                      |
@@ -61,7 +63,7 @@ Hermes is not the source of truth for task state. PostgreSQL and DBOS are.
 - Owner login and CSRF-protected browser writes.
 - Project registry and project-scoped task records.
 - Idempotent task creation and lifecycle event storage.
-- Short-lived OpenAI Realtime client credentials.
+- GPT-Live WebRTC SDP negotiation; the permanent OpenAI API key remains server-side, with a trusted sideband connection for Hermes delegation.
 - Hermes API proxy and task API.
 - Internal service-token authentication.
 
@@ -110,8 +112,8 @@ Project-scoped memory retrieval, evidence capsules, embeddings, and pgvector are
 ## Live interaction
 
 - Text chat routes through Hermes.
-- Live voice uses WebRTC Realtime with short-lived browser credentials.
-- Voice tool calls can discover projects, start a coding task, inspect it, and request cancellation.
+- Live voice uses native GPT-Live 1.2 over WebRTC with the Yomna feminine Egyptian Arabic voice. The server-side sideband routes delegated research, memory, MCP, and coding tasks through Hermes.
+- GPT-Live owns voice turn-taking, live captions, and interruption. Client delegations are correlated with transcript timestamps and routed through the existing Hermes/M_P_A task policy.
 - Task events stream to the browser over SSE.
 - Terminal task results can be sent back into the live voice conversation for spoken follow-up.
 - Telegram uses Hermes' channel gateway; identity linking to the browser owner session remains future work.
@@ -136,7 +138,7 @@ Target VPS: 2 vCPU / 4 GB RAM.
 - DBOS dispatcher/worker service and OpenHands Agent Server adapter.
 - Isolated OpenHands conversation/worktree request with resource limits.
 - Hermes MCP bridge for task management.
-- WebRTC Realtime credential broker and live voice tools for coding tasks.
+- GPT-Live 1.2 session broker, Yomna voice configuration, and trusted server-side Hermes sideband delegation.
 - Initial project seeds for `mpa` and `solana-hft`.
 
 ## Not yet production-complete
